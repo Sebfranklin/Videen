@@ -180,7 +180,7 @@ export const TimelinePanel: React.FC = () => {
   const audioLabel = [voiceName, bgmName].filter(Boolean).join(' + ');
 
   return (
-    <div className="flex flex-col gap-2 pb-2">
+    <div className="flex flex-col gap-2 pb-2 min-h-full">
       <input
         ref={fileInputRef}
         type="file"
@@ -885,7 +885,7 @@ export const TimelinePanel: React.FC = () => {
       )}
 
       {/* Compact Quick AI Prompt Row + Skills Shortcut + View Mode Toggle */}
-      <form onSubmit={runQuickAi} className="flex items-center gap-1.5">
+      <form onSubmit={runQuickAi} className="flex items-center gap-1.5 mt-auto">
         <div className="flex-1 min-w-0 flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 focus-within:ring-1 focus-within:ring-blue-500">
           <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           <input
