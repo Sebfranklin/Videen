@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import { TransitionType } from '../types/studio';
 import { emptyProject, getTrackDuration } from '../engine/renderer';
-import { formatTC, useStudio } from '../hooks/useStudioStore';
+import { useStudio } from '../hooks/useStudioStore';
+import { buildRulerMarks } from '../engine/timecode';
 
 const QUICK_TRANSITIONS: Array<{ id: TransitionType; label: string }> = [
   { id: 'cut', label: 'Cut' },
@@ -148,16 +149,31 @@ export const TimelinePanel: React.FC = () => {
   const playPct = Math.max(0, Math.min(100, (playhead / durTotal) * 100));
   const timelineMinPx = Math.max(300, Math.round(durTotal * 46));
 
-  const seekFromLaneClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+  const scrubbingRef = useRef(false);
+
+  const seekFromClientX = (clientX: number, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     seek(pct * durTotal);
   };
 
-  const rulerMarks = [0, 0.25, 0.5, 0.75, 1].map((p) => ({
-    pct: p * 100,
-    label: formatTC(p * durTotal),
-  }));
+  const onRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    scrubbingRef.current = true;
+    seekFromClientX(e.clientX, e.currentTarget);
+  };
+
+  const onRulerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrubbingRef.current) seekFromClientX(e.clientX, e.currentTarget);
+  };
+
+  const onRulerPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    scrubbingRef.current = false;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+  };
+
+  const rulerMarks = buildRulerMarks(durTotal);
 
   const voiceName = project.audio.voice ? assetMetaMap.get(project.audio.voice.asset)?.name || 'Voiceover' : null;
   const bgmName = project.audio.bgm ? assetMetaMap.get(project.audio.bgm.asset)?.name || 'Music' : null;
@@ -474,10 +490,13 @@ export const TimelinePanel: React.FC = () => {
 
                 {/* Time Ruler */}
                 <div
-                  onClick={seekFromLaneClick}
+                  onPointerDown={onRulerPointerDown}
+                  onPointerMove={onRulerPointerMove}
+                  onPointerUp={onRulerPointerEnd}
+                  onPointerCancel={onRulerPointerEnd}
                   data-help-title="Timeline Ruler"
-                  data-help-desc="Tap anywhere along the time bar to jump straight to that moment."
-                  className="relative h-5 cursor-pointer select-none"
+                  data-help-desc="Drag along the time bar to scrub, or tap to jump to that moment."
+                  className="relative h-5 cursor-ew-resize touch-none select-none"
                 >
                   {rulerMarks.map((mk, idx) => (
                     <span

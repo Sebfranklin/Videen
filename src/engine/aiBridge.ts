@@ -114,10 +114,7 @@ export const PRESET_SUGGESTED_MODELS: Record<string, string[]> = {
   'http://localhost:11434/v1': ['qwen2.5:7b', 'llama3.2', 'gemma3'],
 };
 
-export const formatTC = (sec: number): string => {
-  const s = Math.max(0, sec || 0);
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-};
+export { formatTC } from './timecode';
 
 export function sanitizeProject(rawProj: Project, assetMetaMap: Map<string, AssetMeta>): { project: Project; fixed: number } {
   let fx = 0;
