@@ -72,6 +72,8 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
     selectedTrackId,
     inspectorTab,
     playing,
+    spans,
+    previewScene,
     aiRefs,
     setSelectedTrackId,
     setInspectorOpen,
@@ -94,6 +96,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
   const trackIndex = project.tracks.findIndex((t) => t.id === selectedTrackId);
   const track = trackIndex >= 0 ? project.tracks[trackIndex] : null;
   if (!track) return null;
+  const span = spans.find((sp) => sp.track.id === track.id);
 
   const isPinned = aiRefs.some((r) => r.trackId === track.id && (r.kind === 'clip' || r.kind === 'image'));
 
@@ -601,6 +604,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                         };
                       });
                       notify(`Motion: ${m.label}`);
+                      if (span) previewScene(span.start, span.start + Math.min(span.dur, 4));
                     }}
                     data-help-title={`${m.label} Motion`}
                     data-help-desc="Adds gentle movement across this clip while it plays."
@@ -621,11 +625,16 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     <button
                       key={tr.id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const sec = tr.id === 'cut' ? 0 : track.transition?.sec || 0.25;
                         patchTrack((t) => {
-                          t.transition = { type: tr.id, sec: tr.id === 'cut' ? 0 : t.transition?.sec || 0.25 };
-                        })
-                      }
+                          t.transition = { type: tr.id, sec };
+                        });
+                        if (span) {
+                          const cut = span.start;
+                          previewScene(Math.max(0, cut - 0.3), cut + Math.max(0.2, sec) + 0.3);
+                        }
+                      }}
                       data-help-title={`${tr.label} Transition`}
                       data-help-desc="Controls the visual effect when switching from the previous clip into this one."
                       className={`min-h-[36px] px-3 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 border transition-colors ${

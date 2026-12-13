@@ -59,6 +59,7 @@ export const TimelinePanel: React.FC = () => {
     openPicker,
     setAiSubTab,
     updateProject,
+    previewScene,
     replaceProject,
     handleUploadedFiles,
     addBlankCard,
@@ -206,12 +207,15 @@ export const TimelinePanel: React.FC = () => {
                 <button
                   key={tr.id}
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const sec = tr.id === 'cut' ? 0 : transTrack.transition?.sec || 0.3;
                     updateProject((d) => {
                       const target = d.tracks.find((x) => x.id === transTrack.id);
-                      if (target) target.transition = { type: tr.id, sec: tr.id === 'cut' ? 0 : target.transition?.sec || 0.3 };
-                    })
-                  }
+                      if (target) target.transition = { type: tr.id, sec };
+                    });
+                    const cut = spans[transIndex]?.start ?? 0;
+                    previewScene(Math.max(0, cut - 0.3), cut + Math.max(0.2, sec) + 0.3);
+                  }}
                   className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                     on ? 'bg-amber-400 text-zinc-950 font-semibold' : 'bg-white/10 hover:bg-white/15 text-zinc-200'
                   }`}
@@ -658,26 +662,40 @@ export const TimelinePanel: React.FC = () => {
                                 onClick={() => selectTransitionOnTimeline(tr.id, i)}
                                 title={`Edit transition into Clip ${i + 1} (${tr.transition?.type || 'cut'})`}
                                 aria-label={`Edit transition into Clip ${i + 1}`}
-                                className={`z-10 w-5 h-7 -mx-1 rounded-md flex items-center justify-center shrink-0 transition-transform ${
-                                  isTransSelected
-                                    ? 'bg-amber-400 text-zinc-950 scale-110 shadow'
-                                    : hasTrans
-                                    ? 'bg-blue-600 text-white'
-                                    : 'bg-zinc-300/90 dark:bg-zinc-700/90 text-zinc-700 dark:text-zinc-200 hover:bg-amber-400 hover:text-zinc-950'
-                                }`}
+                                className="group relative z-20 h-full w-6 shrink-0 flex items-center justify-center"
                               >
-                                <span className="text-[9px] font-bold leading-none">
-                                  {tr.transition?.type === 'fade'
-                                    ? 'F'
-                                    : tr.transition?.type === 'zoom'
-                                    ? 'Z'
-                                    : tr.transition?.type === 'flash'
-                                    ? '✦'
-                                    : tr.transition?.type === 'slideLeft'
-                                    ? '›'
-                                    : tr.transition?.type === 'wipeUp'
-                                    ? '▲'
-                                    : '│'}
+                                <span
+                                  aria-hidden="true"
+                                  className={`absolute inset-y-0 left-1/2 -translate-x-1/2 w-[2px] rounded-full ${
+                                    isTransSelected
+                                      ? 'bg-amber-400/80'
+                                      : hasTrans
+                                      ? 'bg-blue-500/70'
+                                      : 'bg-zinc-600/70'
+                                  }`}
+                                />
+                                <span
+                                  className={`relative h-6 w-6 rounded-full flex items-center justify-center shadow-md ring-2 transition-all ${
+                                    isTransSelected
+                                      ? 'bg-amber-400 text-zinc-950 ring-amber-200 scale-110'
+                                      : hasTrans
+                                      ? 'bg-blue-600 text-white ring-blue-400/40'
+                                      : 'bg-zinc-700 text-zinc-100 ring-zinc-500/40 group-hover:bg-amber-400 group-hover:text-zinc-950 group-hover:ring-amber-200'
+                                  }`}
+                                >
+                                  <span className="text-[10px] font-bold leading-none">
+                                    {tr.transition?.type === 'fade'
+                                      ? 'F'
+                                      : tr.transition?.type === 'zoom'
+                                      ? 'Z'
+                                      : tr.transition?.type === 'flash'
+                                      ? '✦'
+                                      : tr.transition?.type === 'slideLeft'
+                                      ? '›'
+                                      : tr.transition?.type === 'wipeUp'
+                                      ? '▲'
+                                      : '│'}
+                                  </span>
                                 </span>
                               </button>
                             )}

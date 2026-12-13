@@ -221,6 +221,7 @@ interface StudioContextValue {
   redo: () => void;
   seek: (t: number) => void;
   togglePlay: (force?: boolean) => void;
+  previewScene: (start: number, end: number) => void;
   renderFrameNow: (t?: number) => Promise<void>;
 
   importFilesToLibrary: (files: FileList | File[]) => Promise<AssetMeta[]>;
@@ -661,6 +662,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const renderFrameNowRef = useRef<(t?: number) => void>(() => {});
   const rafIdRef = useRef<number | null>(null);
   const playAnchorRef = useRef(0);
+  const previewTimerRef = useRef<number | null>(null);
   const fxVaultRef = useRef(fxVault);
   fxVaultRef.current = fxVault;
 
@@ -1054,6 +1056,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       renderFrameNow(clamped);
     },
     [renderFrameNow, togglePlay]
+  );
+
+  const previewScene = useCallback(
+    (start: number, end: number) => {
+      if (previewTimerRef.current) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      const total = computeTimeline(projectRef.current).total;
+      const s = Math.max(0, Math.min(total, start));
+      const e = Math.max(s + 0.3, Math.min(total, end));
+      seek(s);
+      togglePlay(true);
+      previewTimerRef.current = window.setTimeout(() => {
+        togglePlay(false);
+        previewTimerRef.current = null;
+      }, Math.min(6000, (e - s) * 1000 + 250));
+    },
+    [seek, togglePlay]
   );
 
   const setLoop = useCallback((v: boolean) => {
@@ -2779,6 +2800,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     redo,
     seek,
     togglePlay,
+    previewScene,
     renderFrameNow,
 
     importFilesToLibrary,
