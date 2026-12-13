@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CornerUpLeft, Maximize2, Pause, Play, Sliders, Undo2, X } from 'lucide-react';
+import { CornerUpLeft, Maximize2, Pause, Play, Sliders, Undo2, Video, X } from 'lucide-react';
 import { AiChatEntry } from '../types/studio';
 import { formatTC } from '../engine/aiBridge';
 
@@ -7,6 +7,7 @@ interface ChatClipPlayerProps {
   entry: AiChatEntry;
   expanded?: boolean;
   onEditClip: () => void;
+  onRenderVideo?: () => void;
   onFollowUp: (prefill: string) => void;
   onUndo: () => void;
 }
@@ -15,6 +16,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
   entry,
   expanded = false,
   onEditClip,
+  onRenderVideo,
   onFollowUp,
   onUndo,
 }) => {
@@ -30,24 +32,23 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
 
   const aspectClass = expanded
     ? entry.ratio === '16:9'
-      ? 'aspect-video max-w-[440px]'
+      ? 'aspect-video max-w-[460px]'
       : entry.ratio === '1:1'
-      ? 'aspect-square max-w-[320px]'
+      ? 'aspect-square max-w-[330px]'
       : entry.ratio === '5:4'
-      ? 'aspect-[5/4] max-w-[340px]'
-      : 'aspect-[9/16] max-w-[245px]'
+      ? 'aspect-[5/4] max-w-[350px]'
+      : 'aspect-[9/16] max-w-[255px]'
     : entry.ratio === '16:9'
-    ? 'aspect-video max-w-[300px]'
+    ? 'aspect-video max-w-[310px]'
     : entry.ratio === '1:1'
-    ? 'aspect-square max-w-[230px]'
+    ? 'aspect-square max-w-[240px]'
     : entry.ratio === '5:4'
-    ? 'aspect-[5/4] max-w-[250px]'
-    : 'aspect-[9/16] max-w-[175px]';
+    ? 'aspect-[5/4] max-w-[260px]'
+    : 'aspect-[9/16] max-w-[185px]';
 
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !entry.videoUrl) return;
-    // Auto-preview once when a freshly rendered segment lands
     v.currentTime = 0;
     v.play()
       .then(() => setPlaying(true))
@@ -81,7 +82,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
 
   if (isWorking) {
     return (
-      <div className="mt-2.5 flex items-center gap-2.5 text-xs text-zinc-500 dark:text-zinc-400">
+      <div className="mt-2 flex items-center gap-2.5 text-xs text-zinc-500 dark:text-zinc-400">
         <span className="inline-block w-16 h-1 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
           <span className="block h-full w-1/2 rounded-full bg-blue-600 translate-x-1/2 transition-transform duration-500" />
         </span>
@@ -91,11 +92,11 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
   }
 
   return (
-    <div className="mt-2.5 space-y-2">
+    <div className="mt-2 space-y-2">
       {/* Rendered Video Frame (clean, borderless, aspect-matched) */}
-      {(isRendering || hasVideo || entry.poster) && (
+      {(isRendering || hasVideo || entry.poster || span) && (
         <div
-          className={`relative ${aspectClass} w-full rounded-xl overflow-hidden bg-zinc-950 ring-1 ring-black/10 dark:ring-white/10 shadow-lg select-none`}
+          className={`relative ${aspectClass} w-full rounded-xl overflow-hidden bg-zinc-950 shadow-lg select-none`}
         >
           {isRendering ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-zinc-950">
@@ -119,15 +120,15 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
                 src={entry.videoUrl}
                 poster={entry.poster}
                 playsInline
+                controls
                 loop
-                onClick={toggle}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
                 onTimeUpdate={(e) => {
                   const v = e.currentTarget;
                   if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
                 }}
-                className="w-full h-full object-cover cursor-pointer block"
+                className="w-full h-full object-cover block"
               />
 
               <button
@@ -139,65 +140,53 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
                   setLightboxOpen(true);
                 }}
                 aria-label="Watch clip full screen"
-                data-help-title="Watch Clip Full Screen"
-                data-help-desc="Opens this edited clip full screen so you can check every detail clearly."
                 className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-black/55 hover:bg-black/80 text-white flex items-center justify-center backdrop-blur-sm transition-colors"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
               </button>
 
-              {/* Subtle bottom scrim & clip controls */}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent pt-6 pb-2 px-2.5 flex flex-col gap-1.5">
-                <div className="h-[2px] w-full bg-white/25 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-white transition-all duration-75"
-                    style={{ width: `${progress}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2 text-white">
-                  <button
-                    type="button"
-                    onClick={toggle}
-                    aria-label={playing ? 'Pause clip' : 'Play clip'}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-medium hover:text-blue-300 transition-colors"
-                  >
-                    {playing ? (
-                      <Pause className="w-3.5 h-3.5 fill-current" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    )}
-                    <span className="truncate max-w-[100px]">{span?.label || 'Clip'}</span>
-                  </button>
-                  {span && (
-                    <span className="font-mono-tabular text-[10px] text-white/75 shrink-0">
-                      {formatTC(span.start)}–{formatTC(span.end)}
-                    </span>
-                  )}
-                </div>
+              {/* Top-left quick play status pill inside chat video */}
+              <div className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/55 text-[10px] font-medium text-white/90 flex items-center gap-1.5 backdrop-blur-sm">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggle();
+                  }}
+                  className="pointer-events-auto inline-flex items-center gap-1"
+                >
+                  {playing ? <Pause className="w-2.5 h-2.5 fill-current" /> : <Play className="w-2.5 h-2.5 fill-current" />}
+                  <span className="truncate max-w-[90px]">{span?.label || 'Clip'}</span>
+                </button>
+                {span && (
+                  <span className="font-mono-tabular text-[9px] text-white/75">
+                    {formatTC(span.start)}–{formatTC(span.end)}
+                  </span>
+                )}
+              </div>
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-white/15">
+                <div className="h-full bg-blue-500 transition-all duration-75" style={{ width: `${progress}%` }} />
               </div>
             </>
           ) : (
-            entry.poster && (
-              <div className="relative w-full h-full">
+            <div className="relative w-full h-full flex items-center justify-center bg-zinc-900">
+              {entry.poster && (
                 <img
                   src={entry.poster}
                   alt={span?.label || 'Edited clip preview'}
-                  className="w-full h-full object-cover"
+                  className="absolute inset-0 w-full h-full object-cover opacity-80"
                 />
-                {span && (
-                  <button
-                    type="button"
-                    onClick={onEditClip}
-                    className="absolute inset-0 bg-black/35 hover:bg-black/45 flex items-center justify-center transition-colors"
-                    aria-label="Open clip in editor"
-                  >
-                    <span className="w-9 h-9 rounded-full bg-white/90 text-zinc-950 flex items-center justify-center shadow">
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </span>
-                  </button>
-                )}
-              </div>
-            )
+              )}
+              <button
+                type="button"
+                onClick={() => (onRenderVideo ? onRenderVideo() : onEditClip())}
+                className="relative z-10 px-3 py-2 rounded-xl bg-black/75 hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg backdrop-blur-sm transition-colors"
+                aria-label="Watch video in chat"
+              >
+                <Video className="w-3.5 h-3.5 text-blue-400" />
+                <span>Watch Clip</span>
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -209,8 +198,6 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
             <button
               type="button"
               onClick={onEditClip}
-              data-help-title={`Open ${span.label || 'Clip'} in Editor`}
-              data-help-desc="Jumps straight to this edited clip so you can fine-tune every slider yourself."
               className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
               <Sliders className="w-3 h-3" />
@@ -219,11 +206,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
           )}
           <button
             type="button"
-            onClick={() =>
-              onFollowUp(span?.label ? `On ${span.label}, ` : 'Adjust that to ')
-            }
-            data-help-title="Ask AI to Tweak This"
-            data-help-desc="Starts a follow-up message so you can ask the AI to change what it just edited."
+            onClick={() => onFollowUp(span?.label ? `On ${span.label}, ` : 'Adjust that to ')}
             className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
           >
             <CornerUpLeft className="w-3 h-3" />
@@ -232,8 +215,6 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
           <button
             type="button"
             onClick={onUndo}
-            data-help-title="Undo This AI Edit"
-            data-help-desc="Reverts your video back to how it looked before this AI edit."
             className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
           >
             <Undo2 className="w-3 h-3" />

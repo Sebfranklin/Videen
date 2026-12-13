@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Captions, Download, Film, Sparkles } from 'lucide-react';
 import { ActiveTab, StudioProvider, useStudio } from './hooks/useStudioStore';
 import { AiStudioPanel } from './components/AiStudioPanel';
@@ -11,6 +11,9 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { PreviewStage, StageLayoutMode } from './components/PreviewStage';
 import { TimelinePanel } from './components/TimelinePanel';
 import { TopBar } from './components/TopBar';
+
+const SPLIT_LS_KEY = 'royalcut_split_v1';
+const DEFAULT_SPLIT_X = 58;
 
 const TABS: Array<{
   id: ActiveTab;
@@ -67,26 +70,130 @@ function useIsSplitViewport(): boolean {
 }
 
 const StudioShell: React.FC = () => {
-  const { activeTab, setActiveTab, selectedTrackId, inspectorOpen, setInspectorOpen, toast } = useStudio();
+  const { activeTab, setActiveTab, selectedTrackId, inspectorOpen, setInspectorOpen, focusMode, toast } = useStudio();
   const isSplitViewport = useIsSplitViewport();
   const layoutMode: StageLayoutMode = isSplitViewport ? 'split' : 'stacked';
   const showInspector = Boolean(inspectorOpen && selectedTrackId);
+
+  const mainRef = useRef<HTMLElement | null>(null);
+  const [splitX, setSplitX] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || '{}');
+      const v = Number(saved.splitX);
+      return Number.isFinite(v) ? Math.max(28, Math.min(76, v)) : DEFAULT_SPLIT_X;
+    } catch {
+      return DEFAULT_SPLIT_X;
+    }
+  });
+  const [splitY, setSplitY] = useState<number | null>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || '{}');
+      const v = Number(saved.splitY);
+      return saved.splitY != null && Number.isFinite(v) ? Math.max(15, Math.min(60, v)) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [draggingSplit, setDraggingSplit] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_LS_KEY, JSON.stringify({ splitX, splitY }));
+    } catch {}
+  }, [splitX, splitY]);
+
+  const startSplitDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const container = mainRef.current;
+      if (!container) return;
+      setDraggingSplit(true);
+      const startPointerId = e.pointerId;
+      e.currentTarget.setPointerCapture?.(startPointerId);
+
+      const updateFromPoint = (clientX: number, clientY: number) => {
+        const rect = container.getBoundingClientRect();
+        if (isSplitViewport) {
+          const pct = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
+          setSplitX(Number(Math.max(28, Math.min(76, pct)).toFixed(1)));
+        } else {
+          const vh = Math.max(1, window.innerHeight);
+          // Account for scrubber + transport strip (~84px) below the canvas viewport
+          const targetViewportPx = clientY - rect.top - 84;
+          const dvh = (targetViewportPx / vh) * 100;
+          setSplitY(Number(Math.max(15, Math.min(60, dvh)).toFixed(1)));
+        }
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        updateFromPoint(ev.clientX, ev.clientY);
+      };
+      const onUp = () => {
+        setDraggingSplit(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [isSplitViewport]
+  );
 
   return (
     <div className="h-dvh w-full flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
       <TopBar />
 
-      {/* Main Responsive Workspace */}
+      {/* Main Responsive Workspace with Hand-Draggable Demarcation */}
       <main
-        className={`flex-1 min-h-0 ${
-          isSplitViewport
-            ? 'grid grid-cols-[minmax(0,1.45fr)_minmax(310px,430px)]'
-            : 'flex flex-col'
-        }`}
+        ref={mainRef}
+        className={`flex-1 min-h-0 flex ${isSplitViewport ? 'flex-row' : 'flex-col'}`}
       >
-        <PreviewStage layoutMode={layoutMode} />
+        <div
+          className={
+            focusMode
+              ? ''
+              : isSplitViewport
+              ? 'h-full min-h-0 min-w-[240px] max-w-[78%] shrink-0'
+              : 'w-full shrink-0'
+          }
+          style={!focusMode && isSplitViewport ? { width: `${splitX}%` } : undefined}
+        >
+          <PreviewStage
+            layoutMode={layoutMode}
+            customViewportDvh={splitY}
+            onResetCustomHeight={() => setSplitY(null)}
+          />
+        </div>
 
-        <section className="flex-1 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
+        {!focusMode && (
+          <div
+            role="separator"
+            aria-orientation={isSplitViewport ? 'vertical' : 'horizontal'}
+            aria-label="Drag to resize video player and editing panel"
+            title="Drag to resize · Double-tap to reset"
+            onPointerDown={startSplitDrag}
+            onDoubleClick={() => (isSplitViewport ? setSplitX(DEFAULT_SPLIT_X) : setSplitY(null))}
+            className={`touch-none select-none shrink-0 z-20 flex items-center justify-center transition-colors ${
+              isSplitViewport
+                ? 'w-2.5 h-full cursor-col-resize bg-zinc-200/70 dark:bg-zinc-900 hover:bg-blue-500/15'
+                : 'w-full h-3.5 cursor-row-resize bg-zinc-200/70 dark:bg-zinc-900 hover:bg-blue-500/15'
+            }`}
+          >
+            <div
+              className={`rounded-full transition-colors ${
+                isSplitViewport ? 'w-1 h-9' : 'w-10 h-1'
+              } ${
+                draggingSplit
+                  ? 'bg-blue-500'
+                  : 'bg-zinc-400/80 dark:bg-zinc-600'
+              }`}
+            />
+          </div>
+        )}
+
+        <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
           {/* Split-mode Top Tab Bar */}
           {isSplitViewport && (
             <nav

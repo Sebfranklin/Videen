@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  AtSign,
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   Pause,
   Play,
@@ -15,7 +17,7 @@ import {
 import { CardLayout, EaseMode, FitMode, LookMode, Track, TransitionType } from '../types/studio';
 import { ANIM_PRESETS } from '../engine/renderer';
 import { BUILTIN_FX, DEFAULT_VAULT } from '../engine/sandboxFx';
-import { useStudio } from '../hooks/useStudioStore';
+import { InspectorTab, useStudio } from '../hooks/useStudioStore';
 
 const FRAMING_OPTS: Array<{ id: FitMode; label: string }> = [
   { id: 'cover', label: 'Fill Screen' },
@@ -51,8 +53,6 @@ const TRANS_OPTS: Array<{ id: TransitionType; label: string }> = [
   { id: 'wipeUp', label: 'Wipe Up' },
 ];
 
-type InspectorTab = 'basics' | 'color' | 'motion' | 'fx';
-
 const INSPECTOR_TABS: Array<{ id: InspectorTab; label: string }> = [
   { id: 'basics', label: 'Basics' },
   { id: 'color', label: 'Color & Light' },
@@ -70,24 +70,32 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
     fxVault,
     assetMetaMap,
     selectedTrackId,
+    inspectorTab,
     playing,
+    aiRefs,
     setSelectedTrackId,
     setInspectorOpen,
+    setInspectorTab,
     updateProject,
     saveUndoCheckpoint,
     togglePlay,
     moveTrack,
     duplicateTrack,
     deleteTrack,
+    toggleAiRef,
+    applyPastedSnippetToTrack,
     notify,
   } = useStudio();
 
-  const [tab, setTab] = useState<InspectorTab>('basics');
   const [showKeyframes, setShowKeyframes] = useState(false);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pasteInput, setPasteInput] = useState('');
 
   const trackIndex = project.tracks.findIndex((t) => t.id === selectedTrackId);
   const track = trackIndex >= 0 ? project.tracks[trackIndex] : null;
   if (!track) return null;
+
+  const isPinned = aiRefs.some((r) => r.trackId === track.id && (r.kind === 'clip' || r.kind === 'image'));
 
   const meta = track.asset ? assetMetaMap.get(track.asset) : undefined;
   const customFxAll = { ...DEFAULT_VAULT, ...fxVault, ...(project.customFx || {}) };
@@ -110,15 +118,23 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
   };
 
   const T_MAX: Record<'scale' | 'x' | 'y' | 'rot' | 'opacity', [number, number]> = {
-    scale: [0.05, 8],
-    x: [-2500, 2500],
-    y: [-2500, 2500],
-    rot: [-3600, 3600],
-    opacity: [0, 1],
+    scale: [0.4, 2.5],
+    x: [-280, 280],
+    y: [-280, 280],
+    rot: [-45, 45],
+    opacity: [0.1, 1],
   };
 
   const closeEditor = () => {
     setInspectorOpen(false);
+  };
+
+  const applyPaste = () => {
+    if (!pasteInput.trim()) return;
+    if (applyPastedSnippetToTrack(track.id, pasteInput)) {
+      setPasteInput('');
+      setShowPasteBox(false);
+    }
   };
 
   return (
@@ -131,51 +147,102 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
       role="region"
       aria-label="Clip Editor"
     >
-      {/* Compact Header with Clip Counter (< 01 / 03 >) inspired by FrontRow */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-zinc-200 dark:border-zinc-800/80 shrink-0">
-        <button
-          type="button"
-          disabled={trackIndex <= 0}
-          onClick={() => setSelectedTrackId(project.tracks[trackIndex - 1].id)}
-          aria-label="Previous clip"
-          data-help-title="Previous Clip"
-          data-help-desc="Switches to edit the clip right before this one."
-          className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center shrink-0"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
+      {/* Compact Header with Clip Counter, + Ref AI Pin, & Paste Code Toggle */}
+      <div className="flex items-center justify-between gap-1.5 px-3 py-2 border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            disabled={trackIndex <= 0}
+            onClick={() => setSelectedTrackId(project.tracks[trackIndex - 1].id)}
+            aria-label="Previous clip"
+            className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center shrink-0"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
 
-        <div className="min-w-0 flex items-center gap-2 text-center">
-          <span className="font-mono-tabular text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+          <span className="font-mono-tabular text-xs font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">
             {trackIndex + 1}/{project.tracks.length}
           </span>
           <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
             {track.label || 'Clip'}
           </h3>
+
+          <button
+            type="button"
+            disabled={trackIndex >= project.tracks.length - 1}
+            onClick={() => setSelectedTrackId(project.tracks[trackIndex + 1].id)}
+            aria-label="Next clip"
+            className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center shrink-0"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          disabled={trackIndex >= project.tracks.length - 1}
-          onClick={() => setSelectedTrackId(project.tracks[trackIndex + 1].id)}
-          aria-label="Next clip"
-          data-help-title="Next Clip"
-          data-help-desc="Switches to edit the clip right after this one."
-          className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center shrink-0"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              toggleAiRef({
+                kind: track.type === 'image' ? 'image' : 'clip',
+                trackId: track.id,
+                clipIndex: trackIndex,
+                label: `@${track.type === 'image' ? 'Image' : 'Clip'} ${trackIndex + 1}`,
+                detail: track.label,
+              })
+            }
+            className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+              isPinned
+                ? 'bg-blue-600 text-white'
+                : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300'
+            }`}
+          >
+            <AtSign className="w-3 h-3" />
+            <span>{isPinned ? 'Pinned' : 'Ref AI'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPasteBox((v) => !v)}
+            className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
+              showPasteBox
+                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300'
+            }`}
+          >
+            <ClipboardPaste className="w-3 h-3" />
+            <span>Paste</span>
+          </button>
+        </div>
       </div>
 
-      {/* Horizontal Category Sub-Tabs (FrontRow style) */}
-      <div className="flex items-center gap-1 px-3 border-b border-zinc-200 dark:border-zinc-800/80 overflow-x-auto no-scrollbar shrink-0">
+      {showPasteBox && (
+        <div className="flex items-center gap-1.5 px-3 py-2 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50 dark:bg-zinc-900/50 shrink-0">
+          <input
+            type="text"
+            value={pasteInput}
+            onChange={(e) => setPasteInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && applyPaste()}
+            placeholder='Paste transition ("fade 0.35"), motion ("zoomIn"), color ("cinema"), or FX JSON/JS…'
+            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={applyPaste}
+            className="h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold shrink-0"
+          >
+            Apply
+          </button>
+        </div>
+      )}
+
+      {/* Horizontal Category Sub-Tabs */}
+      <div className="flex items-center gap-1 px-3 border-b border-zinc-200/70 dark:border-zinc-800/70 overflow-x-auto no-scrollbar shrink-0">
         {INSPECTOR_TABS.map((t) => {
-          const active = tab === t.id;
+          const active = inspectorTab === t.id;
           return (
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => setInspectorTab(t.id)}
               className={`min-h-[36px] px-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 active
                   ? 'border-blue-600 text-zinc-950 dark:text-white font-semibold'
@@ -190,7 +257,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
       {/* Focused Tab Body */}
       <div className="flex-1 overflow-y-auto studio-scroll p-3.5 space-y-3.5">
-        {tab === 'basics' && (
+        {inspectorTab === 'basics' && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -453,7 +520,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           </>
         )}
 
-        {tab === 'color' && (
+        {inspectorTab === 'color' && (
           <div className="space-y-3.5">
             <div>
               <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">Color Filter</label>
@@ -467,10 +534,10 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                       onClick={() => patchTrack((t) => { t.look = lk.id; })}
                       data-help-title={`${lk.label} Color Filter`}
                       data-help-desc={`Changes the color mood of this clip to ${lk.label.toLowerCase()}.`}
-                      className={`min-h-[36px] px-3 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 border transition-colors ${
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                         on
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300'
                       }`}
                     >
                       {lk.label}
@@ -515,7 +582,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           </div>
         )}
 
-        {tab === 'motion' && (
+        {inspectorTab === 'motion' && (
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">Camera Motion</label>
@@ -668,7 +735,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           </div>
         )}
 
-        {tab === 'fx' && (
+        {inspectorTab === 'fx' && (
           <div>
             <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-2">
               Tap effects to layer on this clip

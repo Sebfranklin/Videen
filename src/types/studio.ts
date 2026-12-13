@@ -113,15 +113,56 @@ export interface CustomFxDef {
   code: string;
 }
 
+export interface SpatialAvoidRect {
+  zone: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  reason: string;
+}
+
+export interface WhiteSpaceScan {
+  hasWhiteSpace: boolean;
+  cleanZones: string[];
+  avgLum: number;
+  recommendedInk: '#FFFFFF' | '#0F172A';
+}
+
 export interface SceneNote {
   name?: string;
   brightness?: string;
   bands?: Record<string, { lum: number; busy: number }>;
   bestTextBand?: string;
   bestTextY?: number;
+  bestOverlayPoint?: { x: number; y: number };
+  safeZones?: string[];
+  subjectZones?: string[];
+  avoidRects?: SpatialAvoidRect[];
+  whiteSpace?: WhiteSpaceScan;
   desc?: string;
   mood?: string;
   aiTextSpace?: string;
+}
+
+export interface SkillDoc {
+  id: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+  builtIn?: boolean;
+}
+
+export interface AiReference {
+  id: string;
+  kind: 'clip' | 'image' | 'transition' | 'caption' | 'overlay';
+  trackId?: string;
+  clipIndex?: number;
+  overlayId?: string;
+  label: string;
+  detail?: string;
+  timeStart?: number;
+  timeEnd?: number;
 }
 
 export interface ProjectMeta {
@@ -194,6 +235,7 @@ export interface AiChatEntry {
   status?: 'working' | 'rendering' | 'done' | 'error' | 'clipboard';
   state?: 'ready' | 'copied' | 'done';
   tags?: string[];
+  refs?: AiReference[];
   ratio?: AspectRatio;
   poster?: string;
   videoUrl?: string;

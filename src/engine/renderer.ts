@@ -679,25 +679,83 @@ function drawBuiltinFx(
 
 function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, w: number, h: number, t: number): void {
   const s = Math.min(w, h) / 720;
+  const marginX = Math.max(14 * s, w * 0.04);
+  const marginY = Math.max(14 * s, h * 0.04);
+
+  const usedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  const activeCap = (project.captions?.items || []).find((c) => t >= c.start && t <= c.end && c.text);
+  if (activeCap) {
+    const capY = h * Math.max(0.08, Math.min(0.92, project.captions.style?.y ?? 0.78));
+    const capBandHalf = Math.max(38 * s, (project.captions.style?.size || 40) * s * 1.45);
+    usedRects.push({
+      x1: w * 0.04,
+      y1: capY - capBandHalf,
+      x2: w * 0.96,
+      y2: capY + capBandHalf,
+    });
+  }
+
+  const hitsRect = (x1: number, y1: number, x2: number, y2: number) =>
+    usedRects.some((r) => !(x2 < r.x1 || x1 > r.x2 || y2 < r.y1 || y1 > r.y2));
+
   for (const ov of project.overlays || []) {
     if (!ov.text || t < (ov.start ?? 0) || t > (ov.end ?? 9999)) continue;
-    const sz = Math.round((ov.size || 22) * s);
-    const x = w * (ov.x ?? 0.5);
-    const y = h * (ov.y ?? 0.08);
+    let sz = Math.round(Math.max(12, Math.min(42, ov.size || 22)) * s);
     ctx.save();
     ctx.font = `700 ${sz}px "DM Sans", sans-serif`;
+    const maxTextW = Math.max(60, w - marginX * 2 - 40 * s);
+    let tw = ctx.measureText(ov.text).width;
+    if (tw > maxTextW) {
+      sz = Math.max(Math.round(11 * s), Math.floor((sz * maxTextW) / Math.max(1, tw)));
+      ctx.font = `700 ${sz}px "DM Sans", sans-serif`;
+      tw = Math.min(maxTextW, ctx.measureText(ov.text).width);
+    }
+
+    const bw = ov.kind === 'watermark' ? Math.min(w - marginX * 2, tw + 12 * s) : Math.min(w - marginX * 2, tw + (ov.kind === 'lower3rd' ? 36 : 28) * s);
+    const bh = ov.kind === 'watermark' ? sz * 1.35 : sz * (ov.kind === 'lower3rd' ? 1.85 : 1.75);
+
+    const minX = marginX + bw / 2;
+    const maxX = Math.max(minX, w - marginX - bw / 2);
+    const minY = marginY + bh / 2;
+    const maxY = Math.max(minY, h - marginY - bh / 2);
+
+    const x = Math.max(minX, Math.min(maxX, w * (ov.x ?? 0.5)));
+    let y = Math.max(minY, Math.min(maxY, h * (ov.y ?? 0.08)));
+
+    if (hitsRect(x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2)) {
+      const candidates = [
+        y,
+        minY + 4 * s,
+        h * 0.14,
+        h * 0.24,
+        maxY - 4 * s,
+        h * 0.5,
+      ];
+      for (const cy of candidates) {
+        const clamped = Math.max(minY, Math.min(maxY, cy));
+        if (!hitsRect(x - bw / 2, clamped - bh / 2, x + bw / 2, clamped + bh / 2)) {
+          y = clamped;
+          break;
+        }
+      }
+    }
+
+    usedRects.push({
+      x1: x - bw / 2 - 4 * s,
+      y1: y - bh / 2 - 4 * s,
+      x2: x + bw / 2 + 4 * s,
+      y2: y + bh / 2 + 4 * s,
+    });
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(ov.text).width;
     if (ov.kind === 'watermark') {
       ctx.globalAlpha = 0.72;
       ctx.shadowColor = 'rgba(0,0,0,.6)';
       ctx.shadowBlur = 6 * s;
       ctx.fillStyle = ov.color || '#FFFFFF';
-      ctx.fillText(ov.text, x, y);
+      ctx.fillText(ov.text, x, y, maxTextW);
     } else {
-      const bw = Math.min(w * 0.92, tw + (ov.kind === 'lower3rd' ? 36 : 28) * s);
-      const bh = sz * (ov.kind === 'lower3rd' ? 1.85 : 1.75);
       ctx.fillStyle = ov.bg || (ov.kind === 'lower3rd' ? '#143296' : '#1D4ED8');
       ctx.beginPath();
       ctx.roundRect(x - bw / 2, y - bh / 2, bw, bh, (ov.kind === 'lower3rd' ? 8 : 10) * s);
@@ -707,7 +765,7 @@ function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, w: number
         ctx.fillRect(x - bw / 2, y - bh / 2, 6 * s, bh);
       }
       ctx.fillStyle = ov.color || '#FFFFFF';
-      ctx.fillText(ov.text, x + (ov.kind === 'lower3rd' ? 3 * s : 0), y + 1);
+      ctx.fillText(ov.text, x + (ov.kind === 'lower3rd' ? 3 * s : 0), y + 1, maxTextW);
     }
     ctx.restore();
   }

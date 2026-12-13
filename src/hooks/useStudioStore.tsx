@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   AiChatEntry,
+  AiReference,
   AspectRatio,
   AssetMeta,
   ByokConfig,
@@ -17,14 +18,21 @@ import {
   Project,
   ProjectSnapshot,
   SavedBlock,
+  SkillDoc,
   TimelineSpan,
   Track,
 } from '../types/studio';
 import {
+  DEFAULT_SKILLS,
+  ProjectLayoutReport,
+  analyzeProjectLayout,
   applyAiOps,
   buildCompactBrief,
+  buildSystemSkillPrompt,
   callServerAI,
+  fetchProviderModels,
   formatTC,
+  parsePastedSnippet,
   sanitizeProject,
   scanAssetSceneNote,
 } from '../engine/aiBridge';
@@ -59,9 +67,12 @@ const LS = {
   S: 'royalcut_snaps_v1',
   T: 'royalcut_theme_v1',
   L: 'royalcut_loop_v1',
+  SKILLS: 'royalcut_skills_v1',
 };
 
 export type ActiveTab = 'clips' | 'text' | 'ai' | 'export';
+export type InspectorTab = 'basics' | 'color' | 'motion' | 'fx';
+export type AiSubTab = 'chat' | 'skills' | 'provider';
 export type ModalKind =
   | null
   | 'templates'
@@ -109,7 +120,10 @@ interface StudioContextValue {
   theme: 'dark' | 'light';
   activeTab: ActiveTab;
   selectedTrackId: string | null;
+  selectedTransitionId: string | null;
   inspectorOpen: boolean;
+  inspectorTab: InspectorTab;
+  aiSubTab: AiSubTab;
   selectedOverlayId: string | null;
   editingCustomFxId: string | null;
   activeModal: ModalKind;
@@ -117,8 +131,14 @@ interface StudioContextValue {
   redoCount: number;
   toast: ToastMessage | null;
   byok: ByokConfig;
+  availableModels: string[];
+  modelsLoading: boolean;
+  modelsError: string | null;
   chatLog: AiChatEntry[];
   aiBusy: boolean;
+  skills: SkillDoc[];
+  aiRefs: AiReference[];
+  layoutReport: ProjectLayoutReport;
   savedBlocks: SavedBlock[];
   snapshots: ProjectSnapshot[];
   exporting: boolean;
@@ -141,8 +161,11 @@ interface StudioContextValue {
   setGuideMode: (v: boolean) => void;
   setGuideTip: (tip: GuideTip | null) => void;
   setSelectedTrackId: (id: string | null) => void;
+  setSelectedTransitionId: (id: string | null) => void;
   setInspectorOpen: (v: boolean) => void;
-  openClipInspector: (id: string) => void;
+  setInspectorTab: (tab: InspectorTab) => void;
+  setAiSubTab: (tab: AiSubTab) => void;
+  openClipInspector: (id: string, tab?: InspectorTab) => void;
   setSelectedOverlayId: (id: string | null) => void;
   setEditingCustomFxId: (id: string | null) => void;
   setExportOptions: React.Dispatch<React.SetStateAction<ExportOptions>>;
@@ -171,9 +194,22 @@ interface StudioContextValue {
   autoPlaceCaptionsY: () => Promise<void>;
   runVisionDescribe: () => Promise<void>;
 
+  toggleAiRef: (item: Omit<AiReference, 'id'> & { id?: string }) => void;
+  removeAiRef: (id: string) => void;
+  clearAiRefs: () => void;
+  applyPastedSnippetToTrack: (trackId: string, rawCode: string) => boolean;
+
+  addSkill: (name?: string, content?: string) => string;
+  updateSkill: (id: string, patch: Partial<SkillDoc>) => void;
+  toggleSkill: (id: string) => void;
+  deleteSkill: (id: string) => void;
+  resetDefaultSkills: () => void;
+
   setByok: (next: ByokConfig) => void;
+  fetchModels: (overrideBase?: string, overrideKey?: string) => Promise<string[]>;
   sendAiPrompt: (text: string) => Promise<void>;
   applyAiJsonText: (raw: string) => boolean;
+  renderEntryVideo: (entryId: string) => Promise<void>;
   jumpToClipEdit: (focusSpan: FocusSpan) => void;
   clearChat: () => void;
   saveCustomFx: (id: string, params: Record<string, number>, code: string) => void;
@@ -321,25 +357,51 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [guideTip, setGuideTip] = useState<GuideTip | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('clips');
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('basics');
+  const [aiSubTab, setAiSubTab] = useState<AiSubTab>('chat');
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [editingCustomFxId, setEditingCustomFxId] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  const [skills, setSkills] = useState<SkillDoc[]>(() => {
+    try {
+      const r = localStorage.getItem(LS.SKILLS);
+      if (r) {
+        const parsed = JSON.parse(r);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return structuredClone(DEFAULT_SKILLS);
+  });
+  const skillsRef = useRef(skills);
+  skillsRef.current = skills;
+
+  const [aiRefs, setAiRefs] = useState<AiReference[]>([]);
+  const aiRefsRef = useRef(aiRefs);
+  aiRefsRef.current = aiRefs;
+
   const [byok, setByokState] = useState<ByokConfig>(() => {
     try {
       const r = JSON.parse(localStorage.getItem(LS.K) || '{}');
       return {
-        provider: r.provider || 'gemini',
-        model: r.model || 'gemini-2.5-flash',
+        provider: r.provider === 'openai' ? 'openai' : 'gemini',
+        model: r.model || 'gpt-4o-mini',
         baseUrl: r.baseUrl || 'https://api.openai.com/v1',
         apiKey: r.apiKey || '',
       };
     } catch {
-      return { provider: 'gemini', model: 'gemini-2.5-flash', baseUrl: 'https://api.openai.com/v1', apiKey: '' };
+      return { provider: 'gemini', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', apiKey: '' };
     }
   });
+  const byokRef = useRef(byok);
+  byokRef.current = byok;
+
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
 
   const [chatLog, setChatLog] = useState<AiChatEntry[]>(() => {
     try {
@@ -454,6 +516,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
   }, [fxVault]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS.SKILLS, JSON.stringify(skills));
+    } catch {}
+  }, [skills]);
+
   // Hydrate assets from IndexedDB on mount
   useEffect(() => {
     let active = true;
@@ -512,6 +580,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const { spans, total: totalDuration } = useMemo(() => computeTimeline(project), [project]);
+  const layoutReport = useMemo(() => analyzeProjectLayout(project), [project]);
 
   const getPreviewDrawable = useCallback((tr: Track, lt: number) => {
     if (!tr.asset) return null;
@@ -746,8 +815,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
   }, []);
 
-  const openClipInspector = useCallback((id: string) => {
+  const openClipInspector = useCallback((id: string, tab: InspectorTab = 'basics') => {
+    setSelectedTransitionId(null);
     setSelectedTrackId(id);
+    setInspectorTab(tab);
     setInspectorOpen(true);
   }, []);
 
@@ -866,7 +937,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let scanned = 0;
       const newNotes: Record<string, Project['notes'][string]> = { ...(projectRef.current.notes || {}) };
       for (const id of ids) {
-        if (!silent || !newNotes[id]?.bands) {
+        if (!silent || !newNotes[id]?.whiteSpace) {
           const meta = assetMetaMapRef.current.get(id);
           if (meta) {
             const note = await scanAssetSceneNote(meta, previewBitmapCacheRef.current.get(id), newNotes[id]);
@@ -882,10 +953,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           d.notes = newNotes;
         }, false);
       }
-      if (!silent) notify(scanned ? `Analyzed ${scanned} clip(s)` : 'All clips already analyzed');
+      if (!silent) notify(scanned ? `Analyzed white space & safe text spots on ${scanned} clip(s)` : 'All clips already scanned');
     },
     [notify, updateProject]
   );
+
+  // Automatic silent white-space & text spatial scan when assets or track list change
+  useEffect(() => {
+    if (!assets.length) return;
+    const missing = project.tracks.some((t) => t.asset && assetMetaMapRef.current.has(t.asset) && !project.notes?.[t.asset]?.whiteSpace);
+    if (!missing) return;
+    const timer = window.setTimeout(() => {
+      scanAllMedia(true);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [assets, project.tracks, project.notes, scanAllMedia]);
 
   const handleUploadedFiles = useCallback(
     async (fileList: FileList | File[]) => {
@@ -1289,7 +1371,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!du) continue;
         const r = await callServerAI(
           'JSON ONLY: {"desc":"max 16 words","mood":"1-2 words","textSpace":"top|middle|bottom|none"}',
-          du
+          du,
+          undefined,
+          byokRef.current
         );
         const mat = r.match(/\{[\s\S]*\}/);
         if (mat) {
@@ -1311,10 +1395,37 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const setByok = useCallback((next: ByokConfig) => {
     setByokState(next);
+    byokRef.current = next;
     try {
       localStorage.setItem(LS.K, JSON.stringify(next));
     } catch {}
   }, []);
+
+  const fetchModels = useCallback(
+    async (overrideBase?: string, overrideKey?: string): Promise<string[]> => {
+      const base = overrideBase ?? byokRef.current.baseUrl;
+      const key = overrideKey ?? byokRef.current.apiKey;
+      setModelsLoading(true);
+      setModelsError(null);
+      try {
+        const list = await fetchProviderModels(base, key);
+        setAvailableModels(list);
+        if (list.length > 0 && !list.includes(byokRef.current.model)) {
+          setByok({ ...byokRef.current, model: list[0] });
+        }
+        notify(`Loaded ${list.length} model(s)`);
+        return list;
+      } catch (e: unknown) {
+        const msg = (e as Error)?.message || 'Could not list models';
+        setModelsError(msg);
+        notify(msg, true);
+        return [];
+      } finally {
+        setModelsLoading(false);
+      }
+    },
+    [notify, setByok]
+  );
 
   const persistChat = useCallback((updater: (prev: AiChatEntry[]) => AiChatEntry[]) => {
     setChatLog((prev) => {
@@ -1348,9 +1459,95 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return false;
   }, []);
 
+  const toggleAiRef = useCallback(
+    (item: Omit<AiReference, 'id'> & { id?: string }) => {
+      const refId =
+        item.id ||
+        `${item.kind}:${item.trackId || ''}:${item.overlayId || ''}:${item.clipIndex ?? ''}:${item.label}`;
+      setAiRefs((prev) => {
+        const exists = prev.some((r) => r.id === refId);
+        if (exists) {
+          notify(`Removed ${item.label} from AI refs`);
+          return prev.filter((r) => r.id !== refId);
+        }
+        notify(`Pinned ${item.label} to AI context`);
+        return [...prev.slice(-7), { ...item, id: refId }];
+      });
+    },
+    [notify]
+  );
+
+  const removeAiRef = useCallback((id: string) => {
+    setAiRefs((prev) => prev.filter((r) => r.id !== id));
+  }, []);
+
+  const clearAiRefs = useCallback(() => {
+    setAiRefs([]);
+  }, []);
+
+  const applyPastedSnippetToTrack = useCallback(
+    (trackId: string, rawCode: string): boolean => {
+      try {
+        const parsed = parsePastedSnippet(rawCode);
+        if (parsed.kind === 'fx') {
+          disabledCustomFx.delete(parsed.id);
+          setFxVault((prev) => ({ ...prev, [parsed.id]: parsed.def }));
+          updateProject((d) => {
+            d.customFx[parsed.id] = parsed.def;
+            const t = d.tracks.find((x) => x.id === trackId);
+            if (t) {
+              t.fx = [...(t.fx || []).filter((f) => f.id !== parsed.id), { id: parsed.id, params: structuredClone(parsed.def.params) }];
+            }
+          });
+        } else {
+          updateProject((d) => {
+            const t = d.tracks.find((x) => x.id === trackId);
+            if (!t) return;
+            if (parsed.kind === 'transition') t.transition = parsed.transition;
+            else if (parsed.kind === 'motion') t.anim = parsed.anim;
+            else if (parsed.kind === 'look') Object.assign(t, parsed.patch);
+          });
+        }
+        notify(`Applied ${parsed.label}`);
+        return true;
+      } catch (e: unknown) {
+        notify((e as Error)?.message || 'Could not parse snippet', true);
+        return false;
+      }
+    },
+    [notify, updateProject]
+  );
+
+  const addSkill = useCallback((name = 'custom-skill.md', content = '# Custom Editing Rule\n- '): string => {
+    const id = 'skill_' + Date.now().toString(36).slice(-5);
+    setSkills((prev) => [...prev, { id, name, content, enabled: true }]);
+    return id;
+  }, []);
+
+  const updateSkill = useCallback((id: string, patch: Partial<SkillDoc>) => {
+    setSkills((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  }, []);
+
+  const toggleSkill = useCallback((id: string) => {
+    setSkills((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)));
+  }, []);
+
+  const deleteSkill = useCallback((id: string) => {
+    setSkills((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const resetDefaultSkills = useCallback(() => {
+    setSkills(structuredClone(DEFAULT_SKILLS));
+    notify('Restored default skills.md prompts');
+  }, [notify]);
+
   const copyBriefText = useCallback(
     async (request?: string) => {
-      const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, true);
+      const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, {
+        includeSkill: true,
+        skills: skillsRef.current,
+        pinnedRefs: aiRefsRef.current,
+      });
       const recent = chatLog
         .filter((m) => m.kind === 'me' || (m.kind === 'ai' && !m.err))
         .slice(-6)
@@ -1486,23 +1683,53 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [notify, persistChat, renderEntryClip, replaceProject, seek]
   );
 
+  const renderEntryVideo = useCallback(
+    async (entryId: string) => {
+      const target = chatLog.find((m) => m.id === entryId);
+      if (!target) return;
+      const { total, spans: curSpans } = computeTimeline(projectRef.current);
+      if (!curSpans.length) return;
+      const span = target.focusSpan || {
+        start: 0,
+        end: Math.min(total, 4),
+        trackId: curSpans[0].track.id,
+        clipIndex: 0,
+        label: curSpans[0].track.label || 'Clip 1',
+      };
+      setChatLog((prev) => prev.map((m) => (m.id === entryId ? { ...m, status: 'rendering', renderPct: 8 } : m)));
+      await renderEntryClip(entryId, projectRef.current, fxVaultRef.current, span);
+    },
+    [chatLog, renderEntryClip]
+  );
+
   const sendAiPrompt = useCallback(
     async (text: string) => {
       const clean = text.trim();
       if (!clean || aiBusy) return;
       const reqId = 'me_' + Date.now();
       const workId = 'res_' + (Date.now() + 1);
+      const pinned = aiRefsRef.current;
       persistChat((prev) => [
         ...prev,
-        { id: reqId, kind: 'me', text: clean },
+        { id: reqId, kind: 'me', text: clean, refs: pinned.length ? pinned : undefined },
         { id: workId, kind: 'res', text: "Okay, I'll work on this…", status: 'working', renderPct: 0 },
       ]);
+      if (pinned.length) setAiRefs([]);
 
       setAiBusy(true);
       try {
-        const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, true);
-        const prompt = `${brief}\n\n## Request\n${clean}`;
-        const raw = await callServerAI(prompt);
+        const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, {
+          includeSkill: false,
+          pinnedRefs: pinned,
+        });
+        const sysPrompt = buildSystemSkillPrompt(skillsRef.current);
+        const refNote = pinned.length
+          ? `\n\n## Target References\nOnly/primarily apply this request to: ${pinned
+              .map((r) => `${r.label}${r.trackId ? ` (track ${r.trackId})` : ''}${r.detail ? ` [${r.detail}]` : ''}`)
+              .join(', ')}`
+          : '';
+        const prompt = `${brief}${refNote}\n\n## Request\n${clean}`;
+        const raw = await callServerAI(prompt, null, sysPrompt, byokRef.current);
         applyAiJsonText(raw, workId);
       } catch (e: unknown) {
         const msg = (e as Error)?.message || 'AI service unavailable offline.';
@@ -1770,7 +1997,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     theme,
     activeTab,
     selectedTrackId,
+    selectedTransitionId,
     inspectorOpen,
+    inspectorTab,
+    aiSubTab,
     selectedOverlayId,
     editingCustomFxId,
     activeModal,
@@ -1778,8 +2008,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     redoCount: redoStack.length,
     toast,
     byok,
+    availableModels,
+    modelsLoading,
+    modelsError,
     chatLog,
     aiBusy,
+    skills,
+    aiRefs,
+    layoutReport,
     savedBlocks,
     snapshots,
     exporting,
@@ -1801,7 +2037,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setGuideMode,
     setGuideTip,
     setSelectedTrackId,
+    setSelectedTransitionId,
     setInspectorOpen,
+    setInspectorTab,
+    setAiSubTab,
     openClipInspector,
     setSelectedOverlayId,
     setEditingCustomFxId,
@@ -1827,9 +2066,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     scanAllMedia,
     autoPlaceCaptionsY,
     runVisionDescribe,
+    toggleAiRef,
+    removeAiRef,
+    clearAiRefs,
+    applyPastedSnippetToTrack,
+    addSkill,
+    updateSkill,
+    toggleSkill,
+    deleteSkill,
+    resetDefaultSkills,
     setByok,
+    fetchModels,
     sendAiPrompt,
     applyAiJsonText,
+    renderEntryVideo,
     jumpToClipEdit,
     clearChat,
     saveCustomFx,

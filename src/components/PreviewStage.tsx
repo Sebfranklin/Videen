@@ -31,9 +31,15 @@ export type StageLayoutMode = 'stacked' | 'split';
 
 interface PreviewStageProps {
   layoutMode?: StageLayoutMode;
+  customViewportDvh?: number | null;
+  onResetCustomHeight?: () => void;
 }
 
-export const PreviewStage: React.FC<PreviewStageProps> = ({ layoutMode = 'split' }) => {
+export const PreviewStage: React.FC<PreviewStageProps> = ({
+  layoutMode = 'split',
+  customViewportDvh = null,
+  onResetCustomHeight,
+}) => {
   const {
     project,
     spans,
@@ -90,7 +96,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({ layoutMode = 'split'
     const ro = new ResizeObserver(fitCanvas);
     ro.observe(vp);
     return () => ro.disconnect();
-  }, [fitCanvas, compactStage, focusMode]);
+  }, [fitCanvas, compactStage, focusMode, customViewportDvh]);
 
   useEffect(() => {
     if (!focusMode) return;
@@ -117,11 +123,15 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({ layoutMode = 'split'
   const stageSectionClass = focusMode
     ? 'fixed inset-0 z-[55]'
     : stackedFullWidth
-    ? 'w-full shrink-0 border-b border-zinc-800/80'
-    : 'h-full min-h-0 border-r border-zinc-800/80';
+    ? 'w-full shrink-0'
+    : 'h-full min-h-0';
+
+  const hasCustomHeight = stackedFullWidth && customViewportDvh != null;
 
   const viewportClass = focusMode
     ? 'flex-1 min-h-0 p-2'
+    : hasCustomHeight
+    ? 'w-full min-h-[108px] p-0.5'
     : stackedFullWidth
     ? compactStage
       ? 'w-full h-[18dvh] min-h-[118px] max-h-[155px] p-0.5'
@@ -170,6 +180,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({ layoutMode = 'split'
       {/* Maximized Canvas Viewport with Subtle Corner Full-Screen Trigger */}
       <div
         ref={viewportRef}
+        style={hasCustomHeight ? { height: `${customViewportDvh}dvh` } : undefined}
         className={`relative flex items-center justify-center overflow-hidden ${viewportClass}`}
       >
         <canvas
@@ -255,7 +266,14 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({ layoutMode = 'split'
           {stackedFullWidth && (
             <button
               type="button"
-              onClick={() => setCompactStage((c) => !c)}
+              onClick={() => {
+                if (hasCustomHeight && onResetCustomHeight) {
+                  onResetCustomHeight();
+                  setCompactStage(true);
+                } else {
+                  setCompactStage((c) => !c);
+                }
+              }}
               aria-pressed={compactStage}
               title={compactStage ? 'Expand preview' : 'More bottom space'}
               aria-label={compactStage ? 'Make preview bigger' : 'More bottom editing space'}
