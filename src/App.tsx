@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Eye,
   Film,
@@ -95,6 +97,38 @@ const EditorShell: React.FC = () => {
     }
   });
   const [draggingSplit, setDraggingSplit] = useState(false);
+
+  const dockScrollRef = useRef<HTMLDivElement | null>(null);
+  const [dockEdges, setDockEdges] = useState({ left: false, right: false });
+
+  const updateDockEdges = useCallback(() => {
+    const el = dockScrollRef.current;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    setDockEdges({ left: el.scrollLeft > 4, right: el.scrollLeft < max - 4 });
+  }, []);
+
+  useEffect(() => {
+    const el = dockScrollRef.current;
+    if (!el) {
+      setDockEdges({ left: false, right: false });
+      return;
+    }
+    updateDockEdges();
+    el.addEventListener('scroll', updateDockEdges, { passive: true });
+    const ro = new ResizeObserver(updateDockEdges);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('scroll', updateDockEdges);
+      ro.disconnect();
+    };
+  }, [updateDockEdges, editorPanel, showInspector]);
+
+  const scrollDock = useCallback((dir: 1 | -1) => {
+    const el = dockScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth * 0.7, behavior: 'smooth' });
+  }, []);
 
   useEffect(() => {
     try {
@@ -264,7 +298,7 @@ const EditorShell: React.FC = () => {
               ? ''
               : isSplitViewport
               ? 'h-full min-h-0 min-w-[240px] max-w-[78%] shrink-0'
-              : 'w-full flex-1 min-h-0'
+              : 'w-full shrink-0 min-h-0'
           }
           style={!focusMode && isSplitViewport ? { width: `${splitX}%` } : undefined}
         >
@@ -297,7 +331,7 @@ const EditorShell: React.FC = () => {
           </div>
         )}
 
-        <section className={`${isSplitViewport ? 'flex-1' : 'shrink-0'} min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden`}>
+        <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
           {/* Sub-panel Navigation Bar (returns cleanly to Timeline via Back button or Hardware Back key) */}
           {!showInspector && editorPanel !== 'timeline' && (
             <div className="h-10 px-2.5 sm:px-4 border-b border-zinc-200/80 dark:border-zinc-800/70 flex items-center justify-between gap-2 shrink-0">
@@ -322,14 +356,14 @@ const EditorShell: React.FC = () => {
                 <ClipInspector inline />
               </div>
             ) : (
-              <div className="shrink-0 max-h-[46dvh] min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
+              <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
                 <TimelinePanel />
                 <ClipInspector />
               </div>
             )
           ) : (
             <div
-              className={`${isSplitViewport ? 'flex-1' : 'shrink-0 max-h-[46dvh]'} min-h-0 px-2.5 py-2 sm:p-4 ${
+              className={`flex-1 min-h-0 px-2.5 py-2 sm:p-4 ${
                 editorPanel === 'ai' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto studio-scroll'
               }`}
             >
@@ -348,24 +382,55 @@ const EditorShell: React.FC = () => {
               aria-label="Scrollable Editing Tools"
               className="border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md px-1.5 py-1 pb-safe shrink-0 z-20"
             >
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                {dockTools.map(({ id, label, Icon, accent, active, onClick }) => (
+              <div className="relative">
+                <div
+                  ref={dockScrollRef}
+                  className="flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
+                >
+                  {dockTools.map(({ id, label, Icon, accent, active, onClick }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={onClick}
+                      className={`min-w-[56px] min-h-[46px] px-2 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        accent
+                          ? 'text-blue-600 dark:text-blue-400 font-semibold hover:bg-blue-500/10'
+                          : active
+                          ? 'bg-zinc-100 dark:bg-zinc-900 text-blue-600 dark:text-blue-400'
+                          : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+                {dockEdges.left && (
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-white dark:from-zinc-950 to-transparent" />
+                )}
+                {dockEdges.right && (
+                  <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white dark:from-zinc-950 to-transparent" />
+                )}
+                {dockEdges.left && (
                   <button
-                    key={id}
                     type="button"
-                    onClick={onClick}
-                    className={`min-w-[56px] min-h-[46px] px-2 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      accent
-                        ? 'text-blue-600 dark:text-blue-400 font-semibold hover:bg-blue-500/10'
-                        : active
-                        ? 'bg-zinc-100 dark:bg-zinc-900 text-blue-600 dark:text-blue-400'
-                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900'
-                    }`}
+                    onClick={() => scrollDock(-1)}
+                    aria-label="Show previous tools"
+                    className="absolute left-0.5 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full flex items-center justify-center bg-zinc-900/90 dark:bg-zinc-100/90 text-white dark:text-zinc-900 shadow-md hover:bg-zinc-900 dark:hover:bg-zinc-100"
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{label}</span>
+                    <ChevronLeft className="w-4 h-4" />
                   </button>
-                ))}
+                )}
+                {dockEdges.right && (
+                  <button
+                    type="button"
+                    onClick={() => scrollDock(1)}
+                    aria-label="Show more tools"
+                    className="absolute right-0.5 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full flex items-center justify-center bg-zinc-900/90 dark:bg-zinc-100/90 text-white dark:text-zinc-900 shadow-md hover:bg-zinc-900 dark:hover:bg-zinc-100"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </nav>
           )}

@@ -122,7 +122,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const stageSectionClass = focusMode
     ? 'fixed inset-0 z-[55]'
     : stackedFullWidth
-    ? 'w-full h-full min-h-0'
+    ? 'w-full min-h-0'
     : 'h-full min-h-0';
 
   const hasCustomHeight = stackedFullWidth && customViewportDvh != null;
@@ -135,7 +135,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     : stackedFullWidth
     ? compactStage
       ? 'w-full h-[18dvh] min-h-[118px] max-h-[155px] p-0.5'
-      : 'w-full flex-1 min-h-[168px] max-h-[62dvh] p-0.5'
+      : 'w-full h-[38dvh] min-h-[168px] max-h-[62dvh] p-0.5'
     : 'flex-1 min-h-0 p-2 md:p-4';
 
   return (
