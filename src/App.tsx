@@ -352,7 +352,7 @@ const EditorShell: React.FC = () => {
                 <ArrowLeft className="w-4 h-4" />
                 <span>Timeline</span>
               </button>
-              <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 truncate">
+              <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 truncate">
                 {subPanelLabel[editorPanel] || ''}
               </span>
             </div>

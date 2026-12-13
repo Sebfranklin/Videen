@@ -437,7 +437,7 @@ export const TimelinePanel: React.FC = () => {
               }`}
             >
               <AtSign className="w-3 h-3" />
-              <span>{isCutPinned(transTrack.id) ? 'Pinned' : 'Ref AI'}</span>
+              <span>{isCutPinned(transTrack.id) ? 'Pinned' : 'Pin for AI'}</span>
             </button>
 
             <button
@@ -517,7 +517,7 @@ export const TimelinePanel: React.FC = () => {
               }`}
             >
               <AtSign className="w-3.5 h-3.5" />
-              <span className="text-[9px]">{isClipPinned(selectedTrack.id) ? 'Pinned' : 'Ref AI'}</span>
+              <span className="text-[9px]">{isClipPinned(selectedTrack.id) ? 'Pinned' : 'Pin for AI'}</span>
             </button>
 
             <button
@@ -657,7 +657,7 @@ export const TimelinePanel: React.FC = () => {
                 <Film className="w-4 h-4" />
               </button>
               {audioLabel && (
-                <div className="h-5 flex items-center justify-center text-zinc-400">
+                <div className="h-5 flex items-center justify-center text-zinc-500">
                   <Volume2 className="w-3.5 h-3.5" />
                 </div>
               )}
@@ -709,7 +709,7 @@ export const TimelinePanel: React.FC = () => {
                             ? 'translateX(calc(-100% - 4px))'
                             : 'translateX(-50%)',
                       }}
-                      className="absolute top-0.5 font-mono-tabular text-[9px] text-zinc-400 dark:text-zinc-500 whitespace-nowrap"
+                      className="absolute top-0.5 font-mono-tabular text-[9px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap"
                     >
                       {mk.label}
                     </span>
@@ -724,7 +724,7 @@ export const TimelinePanel: React.FC = () => {
                     className={`w-full h-full rounded-lg px-2.5 flex items-center justify-between text-[11px] transition-colors ${
                       audioLabel
                         ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium'
-                        : 'bg-zinc-200/60 dark:bg-zinc-800/55 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        : 'bg-zinc-200/60 dark:bg-zinc-800/55 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >
                     <span className="truncate">{audioLabel || 'Tap to add music or voiceover'}</span>
@@ -742,7 +742,7 @@ export const TimelinePanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openEditorPanel('text')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
                     >
                       Tap to add subtitle
                     </button>
@@ -778,7 +778,7 @@ export const TimelinePanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openEditorPanel('overlay')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
                     >
                       Tap to add sticker / Overlay
                     </button>
@@ -950,7 +950,7 @@ export const TimelinePanel: React.FC = () => {
                                 onPointerMove={moveClipTrim}
                                 onPointerUp={endClipTrim}
                                 onPointerCancel={endClipTrim}
-                                className="absolute right-0 top-0 bottom-0 z-20 w-3.5 cursor-ew-resize touch-none flex items-center justify-end"
+                                className="absolute right-0 top-0 bottom-0 z-20 w-6 cursor-ew-resize touch-none flex items-center justify-end"
                               >
                                 <span
                                   aria-hidden="true"
@@ -1045,7 +1045,7 @@ export const TimelinePanel: React.FC = () => {
                     <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                       {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
                     </div>
-                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono-tabular">
+                    <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate font-mono-tabular">
                       {metaParts.join(' · ')}
                     </div>
                   </div>
@@ -1087,7 +1087,7 @@ export const TimelinePanel: React.FC = () => {
       {/* Stacked AI References (when pinned from clips/images/cuts) */}
       {aiRefs.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
-          <span className="text-zinc-400 shrink-0">Refs:</span>
+          <span className="text-zinc-500 shrink-0">Refs:</span>
           {aiRefs.map((ref) => (
             <span
               key={ref.id}
@@ -1107,7 +1107,7 @@ export const TimelinePanel: React.FC = () => {
           <button
             type="button"
             onClick={clearAiRefs}
-            className="text-[10px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 whitespace-nowrap shrink-0 ml-1"
+            className="text-[10px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200 whitespace-nowrap shrink-0 ml-1"
           >
             Clear
           </button>
@@ -1152,7 +1152,7 @@ export const TimelinePanel: React.FC = () => {
       </form>
 
       {/* Auto-scan + View Toggle + Clear (Single subtle line) */}
-      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-300 px-0.5">
         <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap">
           {layoutReport.warnings.length > 0 ? (
             <span className="text-amber-600 dark:text-amber-400 font-medium">
@@ -1160,7 +1160,7 @@ export const TimelinePanel: React.FC = () => {
             </span>
           ) : project.tracks.length > 0 ? (
             <span>
-              Auto-scan · Safe text: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
+              Layout check · Text fits at: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
             </span>
           ) : (
             <span>Tap + on track or use tools below</span>
@@ -1182,7 +1182,7 @@ export const TimelinePanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="text-[11px] font-medium text-zinc-400 hover:text-red-500"
+                className="text-[11px] font-medium text-zinc-500 hover:text-red-500"
               >
                 Clear
               </button>
@@ -1203,7 +1203,7 @@ export const TimelinePanel: React.FC = () => {
                 >
                   Confirm
                 </button>
-                <button type="button" onClick={() => setConfirmReset(false)} className="text-zinc-400">
+                <button type="button" onClick={() => setConfirmReset(false)} className="text-zinc-500">
                   Cancel
                 </button>
               </span>

@@ -775,7 +775,7 @@ export const AiStudioPanel: React.FC = () => {
             <div className="pt-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
               {project.tracks.length > 0 ? (
                 <span className="whitespace-nowrap">
-                  Auto-scan: safe spots <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
+                  Layout check: text fits at <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
                   {layoutReport.whiteSpaceZones.length > 0 && (
                     <> · white space <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}</strong></>
                   )}
