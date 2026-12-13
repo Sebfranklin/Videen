@@ -94,7 +94,7 @@ export function computeTimeline(proj: Project | null): { spans: TimelineSpan[]; 
     spans.push({ index: i, track: tr, start: cur, end: cur + dur, dur });
     cur += dur;
   }
-  return { spans, total: Math.max(0.2, cur) };
+  return { spans, total: cur };
 }
 
 function applyEase(name: string, p: number): number {
