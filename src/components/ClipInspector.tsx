@@ -145,7 +145,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
       className={
         inline
           ? 'h-full flex flex-col bg-white dark:bg-zinc-950'
-          : 'fixed inset-x-0 bottom-0 z-40 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 rounded-t-2xl shadow-2xl max-h-[54dvh] flex flex-col'
+          : 'w-full shrink-0 flex flex-col bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 rounded-t-2xl shadow-sm'
       }
       role="region"
       aria-label="Clip Editor"
@@ -276,7 +276,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
               {track.type !== 'video' ? (
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">How Long (sec)</label>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Duration (seconds)</label>
                   <input
                     type="number"
                     min={0.2}
@@ -316,7 +316,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
             {track.type === 'video' && (
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Start (sec)</label>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Start (seconds)</label>
                   <input
                     type="number"
                     min={0}
@@ -331,7 +331,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">End (sec)</label>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">End (seconds)</label>
                   <input
                     type="number"
                     min={0.2}
