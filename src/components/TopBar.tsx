@@ -78,15 +78,16 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* Zone 2: Minimal Essential Tools (Undo, Redo, Eye Info Mode, More Menu — no Export button clutter at top) */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
           disabled={!undoCount}
           onClick={undo}
+          title="Undo"
           aria-label="Undo"
           data-help-title="Undo Last Change"
           data-help-desc="Reverses your most recent edit so you can try ideas without worry."
-          className="w-8 h-8 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 disabled:opacity-25 flex items-center justify-center transition-colors"
+          className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700/80 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:text-zinc-400 dark:disabled:text-zinc-400/70 disabled:border-zinc-200/70 dark:disabled:border-zinc-800 flex items-center justify-center transition-colors"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -95,10 +96,11 @@ export const TopBar: React.FC = () => {
           type="button"
           disabled={!redoCount}
           onClick={redo}
+          title="Redo"
           aria-label="Redo"
           data-help-title="Redo Change"
           data-help-desc="Brings back an edit you just undid."
-          className="w-8 h-8 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 disabled:opacity-25 flex items-center justify-center transition-colors"
+          className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700/80 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:text-zinc-400 dark:disabled:text-zinc-400/70 disabled:border-zinc-200/70 dark:disabled:border-zinc-800 flex items-center justify-center transition-colors"
         >
           <Redo2 className="w-4 h-4" />
         </button>

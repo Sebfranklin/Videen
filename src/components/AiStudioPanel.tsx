@@ -6,10 +6,14 @@ import {
   Code,
   Copy,
   FileCode,
+  Maximize2,
   MoreHorizontal,
   Plus,
+  Redo2,
   RotateCcw,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { FULL_SKILL } from '../engine/aiBridge';
 import { useStudio } from '../hooks/useStudioStore';
@@ -27,6 +31,7 @@ export const AiStudioPanel: React.FC = () => {
     fxVault,
     chatLog,
     aiBusy,
+    activeModal,
     sendAiPrompt,
     clearChat,
     jumpToClipEdit,
@@ -37,12 +42,16 @@ export const AiStudioPanel: React.FC = () => {
     deleteCustomFx,
     resetDisabledCustomFx,
     undo,
+    redo,
+    undoCount,
+    redoCount,
     notify,
   } = useStudio();
 
   const [input, setInput] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFxDrawer, setShowFxDrawer] = useState(false);
+  const [chatFullScreen, setChatFullScreen] = useState(false);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -52,7 +61,7 @@ export const AiStudioPanel: React.FC = () => {
     const el = feedRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [chatLog.length, aiBusy]);
+  }, [chatLog.length, aiBusy, chatFullScreen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -64,6 +73,17 @@ export const AiStudioPanel: React.FC = () => {
     window.addEventListener('pointerdown', onDown);
     return () => window.removeEventListener('pointerdown', onDown);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!chatFullScreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !activeModal) {
+        setChatFullScreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeModal, chatFullScreen]);
 
   const handleSend = async () => {
     const t = input.trim();
@@ -79,108 +99,168 @@ export const AiStudioPanel: React.FC = () => {
 
   const fxKeys = Object.keys(fxVault);
 
-  return (
-    <div className="h-full flex flex-col min-h-0">
+  const innerContent = (
+    <div
+      className={
+        chatFullScreen
+          ? 'flex-1 min-h-0 flex flex-col w-full max-w-2xl mx-auto px-3 sm:px-6 pt-3 pb-3'
+          : 'h-full flex flex-col min-h-0'
+      }
+    >
       {/* Whisper-quiet Chat Header */}
-      <div className="flex items-center justify-between pb-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">AI Editor</h2>
+      <div className="flex items-center justify-between pb-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0 gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+            AI Editor
+          </h2>
           {showFxDrawer && (
             <button
               type="button"
               onClick={() => setShowFxDrawer(false)}
-              className="text-xs text-blue-600 dark:text-blue-400 font-medium"
+              className="text-xs text-blue-600 dark:text-blue-400 font-medium whitespace-nowrap"
             >
               · Back to chat
             </button>
           )}
         </div>
 
-        <div className="relative" ref={menuRef}>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {chatFullScreen && (
+            <>
+              <button
+                type="button"
+                disabled={!undoCount}
+                onClick={undo}
+                title="Undo"
+                aria-label="Undo last edit"
+                className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700/80 text-zinc-800 dark:text-zinc-100 disabled:opacity-40 flex items-center justify-center transition-colors shrink-0"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={!redoCount}
+                onClick={redo}
+                title="Redo"
+                aria-label="Redo edit"
+                className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700/80 text-zinc-800 dark:text-zinc-100 disabled:opacity-40 flex items-center justify-center transition-colors shrink-0"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={() => setMenuOpen((o) => !o)}
-            aria-label="AI tools and effects"
-            aria-expanded={menuOpen}
-            data-help-title="AI Tools & Custom Effects"
-            data-help-desc="Opens custom visual effects, timeline brief copy, and manual JSON import."
-            className="w-8 h-8 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors"
+            data-guide-bypass={chatFullScreen ? 'true' : undefined}
+            onClick={() => setChatFullScreen((v) => !v)}
+            aria-label={chatFullScreen ? 'Exit full screen chat' : 'Full screen chat'}
+            data-help-title={chatFullScreen ? 'Exit Full Screen Chat' : 'Full Screen Chat'}
+            data-help-desc="Expands the AI chat across your whole screen so reading replies and watching clips is much easier."
+            className={`min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              chatFullScreen
+                ? 'bg-zinc-900 dark:bg-zinc-800 border border-zinc-700 text-white hover:bg-zinc-800 dark:hover:bg-zinc-700'
+                : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900'
+            }`}
           >
-            <MoreHorizontal className="w-4 h-4" />
+            {chatFullScreen ? (
+              <>
+                <X className="w-3.5 h-3.5" />
+                <span>Exit Full Screen</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Full Screen</span>
+              </>
+            )}
           </button>
 
-          {menuOpen && (
-            <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-40 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setShowFxDrawer((s) => !s);
-                }}
-                className="w-full px-3 py-2 flex items-center justify-between text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Code className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Custom JS Effects</span>
-                </span>
-                <span className="font-mono-tabular text-[11px] text-zinc-400">{fxKeys.length}</span>
-              </button>
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-label="AI tools and effects"
+              aria-expanded={menuOpen}
+              data-help-title="AI Tools & Custom Effects"
+              data-help-desc="Opens custom visual effects, timeline brief copy, and manual JSON import."
+              className="w-8 h-8 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  copyBriefText();
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
-              >
-                <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Copy Timeline Brief</span>
-              </button>
+            {menuOpen && (
+              <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-40 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setShowFxDrawer((s) => !s);
+                  }}
+                  className="w-full px-3 py-2 flex items-center justify-between text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Code className="w-3.5 h-3.5 text-zinc-400" />
+                    <span>Custom JS Effects</span>
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-zinc-400">{fxKeys.length}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setActiveModal('pasteAi');
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
-              >
-                <ClipboardPaste className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Paste AI JSON</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    copyBriefText();
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
+                >
+                  <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Copy Timeline Brief</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={async () => {
-                  setMenuOpen(false);
-                  const ok = await copyRawText(FULL_SKILL);
-                  if (ok) notify('Copied AI Skill contract');
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
-              >
-                <FileCode className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Copy Skill Spec</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setActiveModal('pasteAi');
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Paste AI JSON</span>
+                </button>
 
-              {chatLog.length > 0 && (
-                <>
-                  <div className="my-1 border-t border-zinc-200 dark:border-zinc-800" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      clearChat();
-                    }}
-                    className="w-full px-3 py-2 flex items-center gap-2 text-left text-red-600 dark:text-red-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Clear Chat</span>
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMenuOpen(false);
+                    const ok = await copyRawText(FULL_SKILL);
+                    if (ok) notify('Copied AI Skill contract');
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
+                >
+                  <FileCode className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Copy Skill Spec</span>
+                </button>
+
+                {chatLog.length > 0 && (
+                  <>
+                    <div className="my-1 border-t border-zinc-200 dark:border-zinc-800" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        clearChat();
+                      }}
+                      className="w-full px-3 py-2 flex items-center gap-2 text-left text-red-600 dark:text-red-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear Chat</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -249,7 +329,7 @@ export const AiStudioPanel: React.FC = () => {
             className="flex-1 min-h-0 overflow-y-auto studio-scroll py-4 space-y-5"
           >
             {chatLog.length === 0 ? (
-              <div className="h-full flex flex-col justify-center max-w-sm mx-auto px-2">
+              <div className={`h-full flex flex-col justify-center mx-auto px-2 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                   Describe an edit
                 </h3>
@@ -344,7 +424,11 @@ export const AiStudioPanel: React.FC = () => {
                     </p>
                     <ChatClipPlayer
                       entry={m}
-                      onEditClip={() => m.focusSpan && jumpToClipEdit(m.focusSpan)}
+                      expanded={chatFullScreen}
+                      onEditClip={() => {
+                        setChatFullScreen(false);
+                        if (m.focusSpan) jumpToClipEdit(m.focusSpan);
+                      }}
                       onFollowUp={handleFollowUp}
                       onUndo={undo}
                     />
@@ -388,4 +472,19 @@ export const AiStudioPanel: React.FC = () => {
       )}
     </div>
   );
+
+  if (chatFullScreen) {
+    return (
+      <div
+        className="fixed inset-0 z-[55] bg-white dark:bg-zinc-950 flex flex-col pt-safe pb-safe"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Full screen AI editor chat"
+      >
+        {innerContent}
+      </div>
+    );
+  }
+
+  return innerContent;
 };

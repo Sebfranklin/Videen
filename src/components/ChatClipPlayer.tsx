@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CornerUpLeft, Pause, Play, Sliders, Undo2 } from 'lucide-react';
+import { CornerUpLeft, Maximize2, Pause, Play, Sliders, Undo2, X } from 'lucide-react';
 import { AiChatEntry } from '../types/studio';
 import { formatTC } from '../engine/aiBridge';
 
 interface ChatClipPlayerProps {
   entry: AiChatEntry;
+  expanded?: boolean;
   onEditClip: () => void;
   onFollowUp: (prefill: string) => void;
   onUndo: () => void;
@@ -12,6 +13,7 @@ interface ChatClipPlayerProps {
 
 export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
   entry,
+  expanded = false,
   onEditClip,
   onFollowUp,
   onUndo,
@@ -19,20 +21,28 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const isWorking = entry.status === 'working';
   const isRendering = entry.status === 'rendering';
   const hasVideo = Boolean(entry.videoUrl);
   const span = entry.focusSpan;
 
-  const aspectClass =
-    entry.ratio === '16:9'
-      ? 'aspect-video max-w-[300px]'
+  const aspectClass = expanded
+    ? entry.ratio === '16:9'
+      ? 'aspect-video max-w-[440px]'
       : entry.ratio === '1:1'
-      ? 'aspect-square max-w-[230px]'
+      ? 'aspect-square max-w-[320px]'
       : entry.ratio === '5:4'
-      ? 'aspect-[5/4] max-w-[250px]'
-      : 'aspect-[9/16] max-w-[175px]';
+      ? 'aspect-[5/4] max-w-[340px]'
+      : 'aspect-[9/16] max-w-[245px]'
+    : entry.ratio === '16:9'
+    ? 'aspect-video max-w-[300px]'
+    : entry.ratio === '1:1'
+    ? 'aspect-square max-w-[230px]'
+    : entry.ratio === '5:4'
+    ? 'aspect-[5/4] max-w-[250px]'
+    : 'aspect-[9/16] max-w-[175px]';
 
   useEffect(() => {
     const v = videoRef.current;
@@ -43,6 +53,18 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
       .then(() => setPlaying(true))
       .catch(() => setPlaying(false));
   }, [entry.videoUrl]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setLightboxOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [lightboxOpen]);
 
   const toggle = () => {
     const v = videoRef.current;
@@ -107,6 +129,22 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
                 }}
                 className="w-full h-full object-cover cursor-pointer block"
               />
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  videoRef.current?.pause();
+                  setPlaying(false);
+                  setLightboxOpen(true);
+                }}
+                aria-label="Watch clip full screen"
+                data-help-title="Watch Clip Full Screen"
+                data-help-desc="Opens this edited clip full screen so you can check every detail clearly."
+                className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-black/55 hover:bg-black/80 text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
 
               {/* Subtle bottom scrim & clip controls */}
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent pt-6 pb-2 px-2.5 flex flex-col gap-1.5">
@@ -201,6 +239,47 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
             <Undo2 className="w-3 h-3" />
             <span>Undo</span>
           </button>
+        </div>
+      )}
+
+      {/* Full-Screen Lightbox for Watching an Edited Chat Clip */}
+      {lightboxOpen && entry.videoUrl && (
+        <div
+          className="fixed inset-0 z-[70] bg-black flex flex-col items-center justify-center p-4 pt-safe pb-safe"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full screen clip preview"
+        >
+          <button
+            type="button"
+            data-guide-bypass="true"
+            onClick={() => setLightboxOpen(false)}
+            aria-label="Close full screen clip"
+            className="absolute top-3 right-3 min-h-[40px] px-3.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xl"
+          >
+            <X className="w-4 h-4" />
+            <span>Exit Full Screen</span>
+          </button>
+
+          <video
+            src={entry.videoUrl}
+            poster={entry.poster}
+            controls
+            autoPlay
+            loop
+            playsInline
+            className="max-w-full max-h-[80dvh] rounded-xl bg-zinc-950 shadow-2xl"
+          />
+
+          {span && (
+            <div className="mt-3 flex items-center gap-4 text-xs text-zinc-400 font-mono-tabular">
+              <span>{span.label}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {formatTC(span.start)}–{formatTC(span.end)}
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

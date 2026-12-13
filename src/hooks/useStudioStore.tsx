@@ -109,6 +109,7 @@ interface StudioContextValue {
   theme: 'dark' | 'light';
   activeTab: ActiveTab;
   selectedTrackId: string | null;
+  inspectorOpen: boolean;
   selectedOverlayId: string | null;
   editingCustomFxId: string | null;
   activeModal: ModalKind;
@@ -140,12 +141,15 @@ interface StudioContextValue {
   setGuideMode: (v: boolean) => void;
   setGuideTip: (tip: GuideTip | null) => void;
   setSelectedTrackId: (id: string | null) => void;
+  setInspectorOpen: (v: boolean) => void;
+  openClipInspector: (id: string) => void;
   setSelectedOverlayId: (id: string | null) => void;
   setEditingCustomFxId: (id: string | null) => void;
   setExportOptions: React.Dispatch<React.SetStateAction<ExportOptions>>;
 
   updateProject: (updater: (draft: Project) => void, recordUndo?: boolean) => void;
   replaceProject: (next: Project, recordUndo?: boolean) => void;
+  saveUndoCheckpoint: () => void;
   undo: () => void;
   redo: () => void;
   seek: (t: number) => void;
@@ -284,6 +288,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
+  const undoStackRef = useRef<string[]>([]);
+  const redoStackRef = useRef<string[]>([]);
 
   const [playhead, setPlayhead] = useState(0);
   const playheadRef = useRef(0);
@@ -315,6 +321,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [guideTip, setGuideTip] = useState<GuideTip | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('clips');
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [editingCustomFxId, setEditingCustomFxId] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
@@ -739,57 +746,85 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
   }, []);
 
-  const pushUndoSnapshot = useCallback((prevProj: Project) => {
-    setUndoStack((u) => [...u.slice(-24), JSON.stringify(prevProj)]);
-    setRedoStack([]);
+  const openClipInspector = useCallback((id: string) => {
+    setSelectedTrackId(id);
+    setInspectorOpen(true);
   }, []);
+
+  const pushUndoSnapshot = useCallback((prevProj: Project) => {
+    const snap = JSON.stringify(prevProj);
+    const cur = undoStackRef.current;
+    if (cur[cur.length - 1] !== snap) {
+      const nextUndo = [...cur.slice(-24), snap];
+      undoStackRef.current = nextUndo;
+      setUndoStack(nextUndo);
+    }
+    if (redoStackRef.current.length) {
+      redoStackRef.current = [];
+      setRedoStack([]);
+    }
+  }, []);
+
+  const saveUndoCheckpoint = useCallback(() => {
+    pushUndoSnapshot(projectRef.current);
+  }, [pushUndoSnapshot]);
 
   const updateProject = useCallback(
     (updater: (draft: Project) => void, recordUndo = true) => {
-      setProject((prev) => {
-        if (recordUndo) pushUndoSnapshot(prev);
-        const draft = structuredClone(prev);
-        updater(draft);
-        return sanitizeProject(draft, assetMetaMapRef.current).project;
-      });
+      const prev = projectRef.current;
+      if (recordUndo) pushUndoSnapshot(prev);
+      const draft = structuredClone(prev);
+      updater(draft);
+      const next = sanitizeProject(draft, assetMetaMapRef.current).project;
+      projectRef.current = next;
+      setProject(next);
     },
     [pushUndoSnapshot]
   );
 
   const replaceProject = useCallback(
-    (next: Project, recordUndo = true) => {
-      setProject((prev) => {
-        if (recordUndo) pushUndoSnapshot(prev);
-        return sanitizeProject(next, assetMetaMapRef.current).project;
-      });
+    (nextProj: Project, recordUndo = true) => {
+      const prev = projectRef.current;
+      if (recordUndo) pushUndoSnapshot(prev);
+      const next = sanitizeProject(nextProj, assetMetaMapRef.current).project;
+      projectRef.current = next;
+      setProject(next);
     },
     [pushUndoSnapshot]
   );
 
   const undo = useCallback(() => {
-    setUndoStack((u) => {
-      if (!u.length) return u;
-      const last = u[u.length - 1];
-      setProject((cur) => {
-        setRedoStack((r) => [...r, JSON.stringify(cur)]);
-        return sanitizeProject(JSON.parse(last), assetMetaMapRef.current).project;
-      });
-      notify('Undid change');
-      return u.slice(0, -1);
-    });
+    const u = undoStackRef.current;
+    if (!u.length) return;
+    const last = u[u.length - 1];
+    const nextUndo = u.slice(0, -1);
+    const nextRedo = [...redoStackRef.current.slice(-24), JSON.stringify(projectRef.current)];
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = nextRedo;
+    setUndoStack(nextUndo);
+    setRedoStack(nextRedo);
+    const next = sanitizeProject(JSON.parse(last), assetMetaMapRef.current).project;
+    projectRef.current = next;
+    setProject(next);
+    requestAnimationFrame(() => renderFrameNowRef.current(playheadRef.current));
+    notify('Undid change');
   }, [notify]);
 
   const redo = useCallback(() => {
-    setRedoStack((r) => {
-      if (!r.length) return r;
-      const last = r[r.length - 1];
-      setProject((cur) => {
-        setUndoStack((u) => [...u, JSON.stringify(cur)]);
-        return sanitizeProject(JSON.parse(last), assetMetaMapRef.current).project;
-      });
-      notify('Redid change');
-      return r.slice(0, -1);
-    });
+    const r = redoStackRef.current;
+    if (!r.length) return;
+    const last = r[r.length - 1];
+    const nextRedo = r.slice(0, -1);
+    const nextUndo = [...undoStackRef.current.slice(-24), JSON.stringify(projectRef.current)];
+    redoStackRef.current = nextRedo;
+    undoStackRef.current = nextUndo;
+    setRedoStack(nextRedo);
+    setUndoStack(nextUndo);
+    const next = sanitizeProject(JSON.parse(last), assetMetaMapRef.current).project;
+    projectRef.current = next;
+    setProject(next);
+    requestAnimationFrame(() => renderFrameNowRef.current(playheadRef.current));
+    notify('Redid change');
   }, [notify]);
 
   // Rolling crash-recovery snapshots
@@ -1050,6 +1085,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
     setSelectedTrackId(id);
+    setInspectorOpen(true);
   }, [updateProject]);
 
   const splitAtPlayhead = useCallback(() => {
@@ -1100,7 +1136,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateProject((d) => {
         d.tracks = d.tracks.filter((t) => t.id !== id);
       });
-      setSelectedTrackId((prev) => (prev === id ? null : prev));
+      setSelectedTrackId((prev) => {
+        if (prev === id) {
+          setInspectorOpen(false);
+          return null;
+        }
+        return prev;
+      });
       notify('Removed clip');
     },
     [notify, updateProject]
@@ -1193,6 +1235,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!tpl) return;
       replaceProject(tpl.build(fxVaultRef.current));
       setSelectedTrackId(null);
+      setInspectorOpen(false);
       seek(0);
       setActiveModal(null);
       notify(`Loaded "${tpl.title}"`);
@@ -1382,6 +1425,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       seek(focusSpan.start + 0.02);
       if (exists && focusSpan.trackId) {
         setSelectedTrackId(focusSpan.trackId);
+        setInspectorOpen(true);
         setActiveTab('clips');
       } else {
         setActiveTab('clips');
@@ -1556,6 +1600,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const parsed = JSON.parse(snap.j);
         replaceProject(Object.assign(emptyProject(), parsed));
         setSelectedTrackId(null);
+        setInspectorOpen(false);
         seek(0);
         notify('Restored project snapshot');
       } catch {
@@ -1583,18 +1628,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         assetMetaMap: assetMetaMapRef.current,
         videoUrlCache: videoUrlCacheRef.current,
         audioBufferCache: audioBufferCacheRef.current,
-        expVid: expVidRef.current!,
+        expVid: expVidRef.current ?? undefined,
         options: exportOptions,
         isCancelled: () => exportCancelledRef.current,
         onProgress: setExportProgress,
         onNotify: notify,
       });
 
-      if (exportResult?.url) URL.revokeObjectURL(exportResult.url);
+      const prevUrl = exportResult?.url;
       const url = URL.createObjectURL(res.blob);
       const file = new File([res.blob], `royalcut-${Date.now()}.${res.ext}`, { type: res.mime });
       const metaText = `${res.ext.toUpperCase()} · ${res.width}×${res.height} · ${(res.blob.size / 1048576).toFixed(2)} MB`;
       setExportResult({ url, file, ext: res.ext, metaText });
+      if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
       setActiveModal('exportDone');
       notify(`Exported ${res.ext.toUpperCase()}!`);
     } catch (e: unknown) {
@@ -1618,14 +1664,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fxVault: fxVaultRef.current,
         assetMetaMap: assetMetaMapRef.current,
         videoUrlCache: videoUrlCacheRef.current,
-        expVid: expVidRef.current!,
+        expVid: expVidRef.current ?? undefined,
         playhead: playheadRef.current,
         res: exportOptions.res,
       });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `royalcut-frame-${Date.now()}.png`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
       notify('Saved PNG frame');
     } catch (e: unknown) {
       notify((e as Error)?.message || 'PNG export failed', true);
@@ -1635,10 +1683,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const exportWav = useCallback(async () => {
     try {
       const blob = await exportProjectAudioWav(projectRef.current, audioBufferCacheRef.current);
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `royalcut-audio-${Date.now()}.wav`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
       notify('Saved WAV audio mix');
     } catch (e: unknown) {
       notify((e as Error)?.message || 'No audio to export', true);
@@ -1720,6 +1770,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     theme,
     activeTab,
     selectedTrackId,
+    inspectorOpen,
     selectedOverlayId,
     editingCustomFxId,
     activeModal,
@@ -1750,11 +1801,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setGuideMode,
     setGuideTip,
     setSelectedTrackId,
+    setInspectorOpen,
+    openClipInspector,
     setSelectedOverlayId,
     setEditingCustomFxId,
     setExportOptions,
     updateProject,
     replaceProject,
+    saveUndoCheckpoint,
     undo,
     redo,
     seek,

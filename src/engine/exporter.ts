@@ -16,18 +16,56 @@ export interface ExportProgress {
   status: string;
 }
 
+function getH264Candidates(w: number, h: number): string[] {
+  const px = w * h;
+  if (px > 1000000) {
+    // 1080p+ needs H.264 Level 4.0+ (Level 3.0/3.1 fails strict encoders)
+    return [
+      'avc1.64002a',
+      'avc1.640028',
+      'avc1.4d002a',
+      'avc1.4d0028',
+      'avc1.420028',
+      'avc1.4d001f',
+      'avc1.42001f',
+      'avc1.42E01E',
+    ];
+  }
+  return [
+    'avc1.640020',
+    'avc1.4d0020',
+    'avc1.4d001f',
+    'avc1.42001f',
+    'avc1.42E01E',
+    'avc1.640028',
+    'avc1.4d0028',
+    'avc1.420028',
+  ];
+}
+
 export async function probeVideoConfig(
   codecs: string[],
   w: number,
   h: number,
   fps: number,
-  br: number
+  br: number,
+  preferQuality = false
 ): Promise<VideoEncoderConfig | null> {
   if (typeof VideoEncoder === 'undefined') return null;
+  const modes: ReadonlyArray<'quality' | 'realtime'> = preferQuality
+    ? ['quality', 'realtime']
+    : ['realtime', 'quality'];
   for (const codec of codecs) {
-    for (const latencyMode of ['realtime', 'quality'] as const) {
+    for (const latencyMode of modes) {
       try {
-        const cfg: VideoEncoderConfig = { codec, width: w, height: h, bitrate: br, framerate: fps, latencyMode };
+        const cfg: VideoEncoderConfig = {
+          codec,
+          width: w,
+          height: h,
+          bitrate: br,
+          framerate: fps,
+          latencyMode,
+        };
         if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg;
       } catch {}
     }
@@ -35,14 +73,18 @@ export async function probeVideoConfig(
   return null;
 }
 
-export async function probeAudioConfig(codecs: string[]): Promise<AudioEncoderConfig | null> {
+export async function probeAudioConfig(
+  codecs: string[],
+  sampleRate = 48000,
+  numberOfChannels = 2
+): Promise<AudioEncoderConfig | null> {
   if (typeof AudioEncoder === 'undefined') return null;
   for (const codec of codecs) {
     try {
       const cfg: AudioEncoderConfig & { aac?: { format: string } } = {
         codec,
-        sampleRate: 48000,
-        numberOfChannels: 2,
+        sampleRate,
+        numberOfChannels,
         bitrate: 128000,
       };
       if (codec.startsWith('mp4a')) cfg.aac = { format: 'aac' };
@@ -52,13 +94,186 @@ export async function probeAudioConfig(codecs: string[]): Promise<AudioEncoderCo
   return null;
 }
 
+function createMediaResources(
+  assetMetaMap: Map<string, AssetMeta>,
+  videoUrlCache: Map<string, string>
+) {
+  const videoEls = new Map<string, HTMLVideoElement>();
+  const ownedUrls: string[] = [];
+  const bitmapCache = new Map<string, ImageBitmap>();
+
+  const loadVideoEl = async (id: string): Promise<HTMLVideoElement | null> => {
+    let el = videoEls.get(id);
+    if (el) return el;
+
+    let url = videoUrlCache.get(id);
+    if (!url) {
+      const rec = await idbGetAsset(id);
+      if (!rec) return null;
+      url = URL.createObjectURL(rec.blob);
+      ownedUrls.push(url);
+    }
+
+    el = document.createElement('video');
+    el.muted = true;
+    el.playsInline = true;
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.src = url;
+    el.load();
+
+    await new Promise<void>((resolve) => {
+      if (el!.readyState >= 2) {
+        resolve();
+        return;
+      }
+      const timer = window.setTimeout(cleanup, 4000);
+      function onReady() {
+        cleanup();
+      }
+      function cleanup() {
+        window.clearTimeout(timer);
+        el!.removeEventListener('loadeddata', onReady);
+        el!.removeEventListener('canplay', onReady);
+        el!.removeEventListener('error', onReady);
+        resolve();
+      }
+      el!.addEventListener('loadeddata', onReady, { once: true });
+      el!.addEventListener('canplay', onReady, { once: true });
+      el!.addEventListener('error', onReady, { once: true });
+    });
+
+    videoEls.set(id, el);
+    return el;
+  };
+
+  const seekVideoExact = async (id: string, sec: number) => {
+    const el = await loadVideoEl(id);
+    if (!el) return null;
+    const maxSec = Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.02 : 60;
+    const target = Math.max(0, Math.min(maxSec, sec));
+    if (Math.abs((el.currentTime || 0) - target) > 0.004 || el.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(done, 450);
+        function done() {
+          window.clearTimeout(timer);
+          el!.removeEventListener('seeked', done);
+          resolve();
+        }
+        el!.addEventListener('seeked', done, { once: true });
+        try {
+          el!.currentTime = target;
+        } catch {
+          done();
+        }
+      });
+    }
+    const m = assetMetaMap.get(id);
+    return el.readyState >= 2
+      ? {
+          el,
+          w: m?.width || el.videoWidth || 720,
+          h: m?.height || el.videoHeight || 1280,
+        }
+      : null;
+  };
+
+  const getDrawable = async (tr: Track, lt: number) => {
+    if (tr.type === 'video' && tr.asset) {
+      return await seekVideoExact(tr.asset, (tr.in || 0) + lt * (tr.speed || 1));
+    }
+    if (!tr.asset) return null;
+    let bmp = bitmapCache.get(tr.asset);
+    if (bmp) {
+      // Touch LRU order
+      bitmapCache.delete(tr.asset);
+      bitmapCache.set(tr.asset, bmp);
+    } else {
+      const rec = await idbGetAsset(tr.asset);
+      if (!rec) return null;
+      bmp = await createImageBitmap(rec.blob);
+      // Keep up to 4 decoded images cached so cross-clip transitions never re-decode every frame
+      if (bitmapCache.size >= 4) {
+        const oldestKey = bitmapCache.keys().next().value;
+        if (oldestKey) {
+          try {
+            bitmapCache.get(oldestKey)?.close();
+          } catch {}
+          bitmapCache.delete(oldestKey);
+        }
+      }
+      bitmapCache.set(tr.asset, bmp);
+    }
+    return { el: bmp, w: bmp.width, h: bmp.height };
+  };
+
+  const dispose = () => {
+    for (const bmp of bitmapCache.values()) {
+      try {
+        bmp.close();
+      } catch {}
+    }
+    bitmapCache.clear();
+    for (const el of videoEls.values()) {
+      try {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      } catch {}
+    }
+    videoEls.clear();
+    for (const u of ownedUrls) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {}
+    }
+    ownedUrls.length = 0;
+  };
+
+  return { getDrawable, dispose };
+}
+
+async function encodeAudioBuffer(
+  aEnc: AudioEncoder,
+  buf: AudioBuffer,
+  onCheckErr: () => unknown
+): Promise<void> {
+  const totS = buf.length;
+  const sr = buf.sampleRate;
+  const ch = buf.numberOfChannels;
+  for (let o = 0; o < totS; o += 1024) {
+    const err = onCheckErr();
+    if (err) throw err;
+    while (aEnc.encodeQueueSize > 16) {
+      await new Promise((r) => setTimeout(r, 2));
+      const innerErr = onCheckErr();
+      if (innerErr) throw innerErr;
+    }
+    const nf = Math.min(1024, totS - o);
+    const pl = new Float32Array(nf * ch);
+    for (let c = 0; c < ch; c++) {
+      pl.set(buf.getChannelData(c).subarray(o, o + nf), c * nf);
+    }
+    const ad = new AudioData({
+      format: 'f32-planar',
+      sampleRate: sr,
+      numberOfFrames: nf,
+      numberOfChannels: ch,
+      timestamp: Math.round((o / sr) * 1e6),
+      data: pl,
+    });
+    aEnc.encode(ad);
+    ad.close();
+  }
+}
+
 export async function runVideoExport(params: {
   project: Project;
   fxVault: Record<string, CustomFxDef>;
   assetMetaMap: Map<string, AssetMeta>;
   videoUrlCache: Map<string, string>;
   audioBufferCache: Map<string, AudioBuffer>;
-  expVid: HTMLVideoElement;
+  expVid?: HTMLVideoElement;
   options: ExportOptions;
   isCancelled: () => boolean;
   onProgress: (p: ExportProgress) => void;
@@ -70,7 +285,6 @@ export async function runVideoExport(params: {
     assetMetaMap,
     videoUrlCache,
     audioBufferCache,
-    expVid,
     options,
     isCancelled,
     onProgress,
@@ -81,109 +295,80 @@ export async function runVideoExport(params: {
   if (!spans.length) throw new Error('Add clips before exporting.');
 
   try {
-    await expVid.play();
-    expVid.pause();
+    await document.fonts?.ready;
   } catch {}
-
-  let expVidId: string | null = null;
-  const seekExportVideoExact = async (id: string, sec: number) => {
-    const u = videoUrlCache.get(id);
-    if (!u) return null;
-    if (expVidId !== id) {
-      expVidId = id;
-      expVid.src = u;
-      expVid.load();
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, 4000);
-        expVid.onloadeddata = () => {
-          clearTimeout(t);
-          r();
-        };
-        expVid.onerror = () => {
-          clearTimeout(t);
-          r();
-        };
-      });
-    }
-    const cl = Math.max(0, Math.min((expVid.duration || 60) - 0.02, sec));
-    if (Math.abs((expVid.currentTime || 0) - cl) > 0.004 || expVid.readyState < 2) {
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, 450);
-        const dn = () => {
-          expVid.removeEventListener('seeked', dn);
-          clearTimeout(t);
-          r();
-        };
-        expVid.addEventListener('seeked', dn);
-        try {
-          expVid.currentTime = cl;
-        } catch {
-          dn();
-        }
-      });
-    }
-    const m = assetMetaMap.get(id);
-    return expVid.readyState >= 2
-      ? { el: expVid, w: m?.width || expVid.videoWidth || 720, h: m?.height || expVid.videoHeight || 1280 }
-      : null;
-  };
 
   let wl: { release: () => Promise<void> } | null = null;
   try {
     wl = (await navigator.wakeLock?.request?.('screen')) || null;
   } catch {}
 
-  const full = new Map<string, ImageBitmap>();
-  const clr = () => {
-    for (const b of full.values()) {
-      try {
-        b.close();
-      } catch {}
-    }
-    full.clear();
+  const media = createMediaResources(assetMetaMap, videoUrlCache);
+
+  let lastProgressPct = -1;
+  let lastProgressAt = 0;
+  const emitProgress = (pct: number, status: string, force = false) => {
+    const now = performance.now();
+    if (!force && pct === lastProgressPct && now - lastProgressAt < 120) return;
+    if (!force && now - lastProgressAt < 80 && pct < 99) return;
+    lastProgressPct = pct;
+    lastProgressAt = now;
+    onProgress({ pct, status });
   };
 
   try {
-    onProgress({ pct: 2, status: 'Probing hardware encoders...' });
+    emitProgress(2, 'Preparing encoders...', true);
     const fps = options.fps;
     const mult = options.res === '1080p' ? 1.5 : 1;
     const [bw, bh] = RATIOS[project.meta.ratio || '9:16'];
     let outW = (Math.round(bw * mult) | 0) & ~1;
     let outH = (Math.round(bh * mult) | 0) & ~1;
-    const baseBr = options.quality === 'high' ? 5500000 : options.quality === 'compact' ? 1800000 : 3200000;
+    const baseBr =
+      options.quality === 'high' ? 5800000 : options.quality === 'compact' ? 1800000 : 3400000;
     const br = Math.round(baseBr * (mult > 1 ? 1.65 : 1));
 
-    onProgress({ pct: 5, status: 'Mixing audio...' });
+    emitProgress(5, 'Mixing audio...', true);
     const mixed = await mixProjectAudioOffline(project, spans, total, audioBufferCache);
+    const aSr = mixed?.sampleRate || 48000;
+    const aCh = mixed ? Math.min(2, mixed.numberOfChannels) : 2;
 
     let mode: 'mp4' | 'webm' | null = null;
     let vCfg: VideoEncoderConfig | null = null;
     let aCfg: AudioEncoderConfig | null = null;
 
+    const preferQuality = options.quality === 'high';
     if (options.format === 'mp4' || options.format === 'auto') {
       vCfg = await probeVideoConfig(
-        ['avc1.42E01E', 'avc1.42001f', 'avc1.4d0028', 'avc1.640028'],
+        getH264Candidates(outW, outH),
         outW,
         outH,
         fps,
-        br
+        br,
+        preferQuality
       );
       if (!vCfg && mult > 1) {
         outW = bw;
         outH = bh;
-        vCfg = await probeVideoConfig(['avc1.42E01E', 'avc1.42001f'], outW, outH, fps, baseBr);
-        if (vCfg) onNotify('Fallback to 720p for hardware H.264 compatibility');
+        vCfg = await probeVideoConfig(
+          getH264Candidates(outW, outH),
+          outW,
+          outH,
+          fps,
+          baseBr,
+          preferQuality
+        );
+        if (vCfg) onNotify('Using 720p for device H.264 hardware encoder compatibility');
       }
       if (vCfg) {
-        if (mixed) aCfg = await probeAudioConfig(['mp4a.40.2']);
+        if (mixed) aCfg = await probeAudioConfig(['mp4a.40.2'], aSr, aCh);
         mode = 'mp4';
       }
     }
 
     if (!mode && (options.format === 'webm' || options.format === 'auto')) {
-      vCfg = await probeVideoConfig(['vp09.00.10.08', 'vp8'], outW, outH, fps, br);
+      vCfg = await probeVideoConfig(['vp09.00.10.08', 'vp8'], outW, outH, fps, br, preferQuality);
       if (vCfg) {
-        if (mixed) aCfg = await probeAudioConfig(['opus']);
+        if (mixed) aCfg = await probeAudioConfig(['opus'], aSr, aCh);
         mode = 'webm';
       }
     }
@@ -191,127 +376,164 @@ export async function runVideoExport(params: {
     const expC = document.createElement('canvas');
     expC.width = outW;
     expC.height = outH;
-    const ectx = expC.getContext('2d')!;
+    const ectx = expC.getContext('2d', { alpha: false })!;
     const tailC = document.createElement('canvas');
     tailC.width = outW;
     tailC.height = outH;
+    const tailCtx = tailC.getContext('2d', { alpha: false })!;
 
-    const getD = async (tr: Track, lt: number) => {
-      if (tr.type === 'video' && tr.asset) {
-        return await seekExportVideoExact(tr.asset, (tr.in || 0) + lt * (tr.speed || 1));
-      }
-      if (!tr.asset) return null;
-      const rec = await idbGetAsset(tr.asset);
-      if (!rec) return null;
-      if (!full.has(tr.asset)) {
-        clr();
-        full.set(tr.asset, await createImageBitmap(rec.blob));
-      }
-      const b = full.get(tr.asset)!;
-      return { el: b, w: b.width, h: b.height };
-    };
-
-    let blob: Blob;
+    let blob: Blob | null = null;
     let mime = 'video/mp4';
     let ext = 'mp4';
 
     if (mode && vCfg) {
-      const isM = mode === 'mp4';
-      mime = isM ? 'video/mp4' : 'video/webm';
-      ext = isM ? 'mp4' : 'webm';
-      const mux = isM
-        ? new TinyMP4Muxer({ width: outW, height: outH, hasAudio: Boolean(mixed && aCfg) })
-        : new TinyWebMMuxer({
-            width: outW,
-            height: outH,
-            vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
-            hasAudio: Boolean(mixed && aCfg),
-          });
-      if (mixed && !aCfg) onNotify(`${ext.toUpperCase()} audio encoder unavailable; exporting silent`);
+      let vEnc: VideoEncoder | null = null;
+      let aEnc: AudioEncoder | null = null;
+      try {
+        const isM = mode === 'mp4';
+        mime = isM ? 'video/mp4' : 'video/webm';
+        ext = isM ? 'mp4' : 'webm';
+        const hasMuxAudio = Boolean(mixed && aCfg);
+        const mux = isM
+          ? new TinyMP4Muxer({
+              width: outW,
+              height: outH,
+              hasAudio: hasMuxAudio,
+              sampleRate: aSr,
+              channels: aCh,
+            })
+          : new TinyWebMMuxer({
+              width: outW,
+              height: outH,
+              vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
+              hasAudio: hasMuxAudio,
+              sampleRate: aSr,
+              channels: aCh,
+            });
+        if (mixed && !aCfg) onNotify(`${ext.toUpperCase()} audio encoder unavailable; exporting silent`);
 
-      let eEnc: unknown = null;
-      const vEnc = new VideoEncoder({
-        output: (c, m) => {
-          const b = new Uint8Array(c.byteLength);
-          c.copyTo(b);
-          mux.addVideoSample(b, c.timestamp, c.duration || Math.round(1e6 / fps), c.type === 'key', m?.decoderConfig?.description);
-        },
-        error: (e) => {
-          eEnc = e;
-        },
-      });
-      vEnc.configure(vCfg);
-
-      if (mixed && aCfg) {
-        const aEnc = new AudioEncoder({
+        let eEnc: unknown = null;
+        vEnc = new VideoEncoder({
           output: (c, m) => {
             const b = new Uint8Array(c.byteLength);
             c.copyTo(b);
-            mux.addAudioSample(b, c.timestamp, c.duration || 21333, m?.decoderConfig?.description);
+            mux.addVideoSample(
+              b,
+              c.timestamp,
+              c.duration || Math.round(1e6 / fps),
+              c.type === 'key',
+              m?.decoderConfig?.description
+            );
           },
           error: (e) => {
             eEnc = e;
           },
         });
-        aEnc.configure(aCfg);
-        onProgress({ pct: 8, status: 'Encoding audio track...' });
-        const totS = mixed.length;
-        const sr = mixed.sampleRate;
-        const ch = mixed.numberOfChannels;
-        for (let o = 0; o < totS; o += 1024) {
-          const nf = Math.min(1024, totS - o);
-          const pl = new Float32Array(nf * ch);
-          for (let c = 0; c < ch; c++) pl.set(mixed.getChannelData(c).subarray(o, o + nf), c * nf);
-          const ad = new AudioData({
-            format: 'f32-planar',
-            sampleRate: sr,
-            numberOfFrames: nf,
-            numberOfChannels: ch,
-            timestamp: Math.round((o / sr) * 1e6),
-            data: pl,
-          });
-          aEnc.encode(ad);
-          ad.close();
-        }
-        await aEnc.flush();
-        aEnc.close();
-      }
+        vEnc.configure(vCfg);
 
-      const totF = Math.max(1, Math.ceil(total * fps));
-      let lastI = -1;
-      let tailI = -1;
-      for (let f = 0; f < totF; f++) {
-        if (isCancelled()) throw new Error('Export cancelled');
-        if (eEnc) throw eEnc;
-        const t = f / fps;
-        const { curIndex } = await drawSceneFrame(ectx, project, fxVault, outW, outH, t, f, getD, tailC, tailI, onNotify);
-        if (curIndex !== lastI) {
-          if (lastI >= 0) {
-            tailC.getContext('2d')!.drawImage(expC, 0, 0);
-            tailI = lastI;
-          }
-          lastI = curIndex;
+        if (mixed && aCfg) {
+          aEnc = new AudioEncoder({
+            output: (c, m) => {
+              const b = new Uint8Array(c.byteLength);
+              c.copyTo(b);
+              mux.addAudioSample(b, c.timestamp, c.duration || 21333, m?.decoderConfig?.description);
+            },
+            error: (e) => {
+              eEnc = e;
+            },
+          });
+          aEnc.configure(aCfg);
+          emitProgress(8, 'Encoding audio track...', true);
+          await encodeAudioBuffer(aEnc, mixed, () => eEnc);
+          if (eEnc) throw eEnc;
+          await aEnc.flush();
+          aEnc.close();
+          aEnc = null;
         }
-        while (vEnc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 8));
-        const vf = new VideoFrame(expC, { timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / fps) });
-        vEnc.encode(vf, { keyFrame: f % (fps * 2) === 0 });
-        vf.close();
-        const pct = Math.round(((f + 1) / totF) * 100);
-        onProgress({ pct, status: `${mode.toUpperCase()} frame ${f + 1}/${totF}` });
-        if (f % 4 === 0) await new Promise((r) => setTimeout(r, 0));
+
+        const totF = Math.max(1, Math.ceil(total * fps));
+        let lastI = -1;
+        let tailI = -1;
+        for (let f = 0; f < totF; f++) {
+          if (isCancelled()) throw new Error('Export cancelled');
+          if (eEnc) throw eEnc;
+          const t = f / fps;
+          const { curIndex } = await drawSceneFrame(
+            ectx,
+            project,
+            fxVault,
+            outW,
+            outH,
+            t,
+            f,
+            media.getDrawable,
+            tailC,
+            tailI,
+            onNotify
+          );
+          if (curIndex !== lastI) {
+            if (lastI >= 0) {
+              tailCtx.drawImage(expC, 0, 0);
+              tailI = lastI;
+            }
+            lastI = curIndex;
+          }
+          while (vEnc.encodeQueueSize > 6) {
+            await new Promise((r) => setTimeout(r, 4));
+            if (isCancelled()) throw new Error('Export cancelled');
+            if (eEnc) throw eEnc;
+          }
+          const tsUs = Math.round((f * 1e6) / fps);
+          const nextTsUs = Math.round(((f + 1) * 1e6) / fps);
+          const vf = new VideoFrame(expC, {
+            timestamp: tsUs,
+            duration: Math.max(1, nextTsUs - tsUs),
+          });
+          vEnc.encode(vf, { keyFrame: f % (fps * 2) === 0 });
+          vf.close();
+          const pct = Math.min(98, 10 + Math.round(((f + 1) / totF) * 88));
+          emitProgress(pct, `Rendering ${mode.toUpperCase()} (${f + 1}/${totF})`);
+          if (f % 8 === 0) await new Promise((r) => setTimeout(r, 0));
+        }
+
+        emitProgress(99, 'Finalizing video file...', true);
+        await vEnc.flush();
+        vEnc.close();
+        vEnc = null;
+        if (eEnc) throw eEnc;
+        blob = mux.finalizeBlob();
+      } catch (encErr: unknown) {
+        try {
+          if (vEnc && vEnc.state !== 'closed') vEnc.close();
+        } catch {}
+        try {
+          if (aEnc && aEnc.state !== 'closed') aEnc.close();
+        } catch {}
+        if ((encErr as Error)?.message === 'Export cancelled') throw encErr;
+        // Fall through cleanly to MediaRecorder if hardware WebCodecs failed mid-flight
+        blob = null;
+        onNotify('Switching to fallback recorder for this device');
       }
-      onProgress({ pct: 99, status: 'Finalizing container...' });
-      await vEnc.flush();
-      vEnc.close();
-      if (eEnc) throw eEnc;
-      blob = mux.finalizeBlob();
-    } else {
-      if (typeof MediaRecorder === 'undefined') throw new Error('Neither WebCodecs nor MediaRecorder is supported');
+    }
+
+    if (!blob) {
+      if (typeof MediaRecorder === 'undefined') {
+        throw new Error('Neither WebCodecs nor MediaRecorder is supported on this browser');
+      }
       const mc =
-        ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) =>
-          MediaRecorder.isTypeSupported(m)
-        ) || '';
-      const stream = expC.captureStream(fps);
+        [
+          'video/mp4',
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+        ].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const stream = expC.captureStream(0);
+      const vidTrack = stream.getVideoTracks()[0] as
+        | (MediaStreamTrack & { requestFrame?: () => void })
+        | undefined;
+      const canManualFrame = typeof vidTrack?.requestFrame === 'function';
+      const fallbackStream = canManualFrame ? stream : expC.captureStream(fps);
+
       const actx = getAudioCtx();
       if (actx.state === 'suspended') await actx.resume();
       let aSrc: AudioBufferSourceNode | null = null;
@@ -320,9 +542,12 @@ export async function runVideoExport(params: {
         aSrc = actx.createBufferSource();
         aSrc.buffer = mixed;
         aSrc.connect(dst);
-        dst.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+        dst.stream.getAudioTracks().forEach((tr) => fallbackStream.addTrack(tr));
       }
-      const rec = new MediaRecorder(stream, mc ? { mimeType: mc, videoBitsPerSecond: br } : {});
+      const rec = new MediaRecorder(
+        fallbackStream,
+        mc ? { mimeType: mc, videoBitsPerSecond: br } : {}
+      );
       const chunks: Blob[] = [];
       rec.ondataavailable = (e) => {
         if (e.data?.size) chunks.push(e.data);
@@ -333,6 +558,7 @@ export async function runVideoExport(params: {
       rec.start(250);
       if (aSrc) aSrc.start();
       const t0 = performance.now();
+      const frameMs = 1000 / fps;
       let lastI = -1;
       let tailI = -1;
       let f = 0;
@@ -346,17 +572,36 @@ export async function runVideoExport(params: {
         }
         const el = (performance.now() - t0) / 1000;
         if (el >= total) break;
-        const { curIndex } = await drawSceneFrame(ectx, project, fxVault, outW, outH, el, f++, getD, tailC, tailI, onNotify);
+        const { curIndex } = await drawSceneFrame(
+          ectx,
+          project,
+          fxVault,
+          outW,
+          outH,
+          el,
+          f++,
+          media.getDrawable,
+          tailC,
+          tailI,
+          onNotify
+        );
+        if (canManualFrame) {
+          try {
+            vidTrack!.requestFrame!();
+          } catch {}
+        }
         if (curIndex !== lastI) {
           if (lastI >= 0) {
-            tailC.getContext('2d')!.drawImage(expC, 0, 0);
+            tailCtx.drawImage(expC, 0, 0);
             tailI = lastI;
           }
           lastI = curIndex;
         }
         const pct = Math.min(99, Math.round((el / total) * 100));
-        onProgress({ pct, status: `Recording ${el.toFixed(1)}s / ${total.toFixed(1)}s` });
-        await new Promise((r) => setTimeout(r, Math.max(8, Math.round(1000 / fps))));
+        emitProgress(pct, `Recording ${el.toFixed(1)}s / ${total.toFixed(1)}s`);
+        const nextFrameAt = t0 + f * frameMs;
+        const waitMs = Math.max(4, Math.round(nextFrameAt - performance.now()));
+        await new Promise((r) => setTimeout(r, waitMs));
       }
       rec.stop();
       try {
@@ -368,9 +613,10 @@ export async function runVideoExport(params: {
       blob = new Blob(chunks, { type: mime });
     }
 
+    emitProgress(100, 'Done', true);
     return { blob, ext, mime, width: outW, height: outH };
   } finally {
-    clr();
+    media.dispose();
     try {
       await wl?.release();
     } catch {}
@@ -382,11 +628,11 @@ export async function exportCurrentFramePng(params: {
   fxVault: Record<string, CustomFxDef>;
   assetMetaMap: Map<string, AssetMeta>;
   videoUrlCache: Map<string, string>;
-  expVid: HTMLVideoElement;
+  expVid?: HTMLVideoElement;
   playhead: number;
   res: '720p' | '1080p';
 }): Promise<Blob> {
-  const { project, fxVault, assetMetaMap, videoUrlCache, expVid, playhead, res } = params;
+  const { project, fxVault, assetMetaMap, videoUrlCache, playhead, res } = params;
   const m = res === '1080p' ? 1.5 : 1;
   const [bw, bh] = RATIOS[project.meta.ratio || '9:16'];
   const w = (Math.round(bw * m) | 0) & ~1;
@@ -394,51 +640,27 @@ export async function exportCurrentFramePng(params: {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  await drawSceneFrame(
-    c.getContext('2d')!,
-    project,
-    fxVault,
-    w,
-    h,
-    playhead,
-    Math.floor(playhead * 30),
-    async (tr, lt) => {
-      if (tr.type === 'video' && tr.asset) {
-        const u = videoUrlCache.get(tr.asset);
-        if (!u) return null;
-        if (expVid.src !== u) {
-          expVid.src = u;
-          expVid.load();
-          await new Promise<void>((r) => {
-            const tm = setTimeout(r, 3000);
-            expVid.onloadeddata = () => {
-              clearTimeout(tm);
-              r();
-            };
-          });
-        }
-        const cl = Math.max(0, Math.min((expVid.duration || 60) - 0.02, (tr.in || 0) + lt * (tr.speed || 1)));
-        await new Promise<void>((r) => {
-          const tm = setTimeout(r, 400);
-          expVid.onseeked = () => {
-            clearTimeout(tm);
-            r();
-          };
-          expVid.currentTime = cl;
-        });
-        const meta = assetMetaMap.get(tr.asset);
-        return { el: expVid, w: meta?.width || expVid.videoWidth || 720, h: meta?.height || expVid.videoHeight || 1280 };
-      }
-      if (!tr.asset) return null;
-      const r = await idbGetAsset(tr.asset);
-      if (!r) return null;
-      const b = await createImageBitmap(r.blob);
-      return { el: b, w: b.width, h: b.height, cleanup: () => b.close() };
-    }
-  );
-  return new Promise((resolve, reject) => {
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to encode PNG'))), 'image/png');
-  });
+  const media = createMediaResources(assetMetaMap, videoUrlCache);
+  try {
+    await document.fonts?.ready;
+  } catch {}
+  try {
+    await drawSceneFrame(
+      c.getContext('2d', { alpha: false })!,
+      project,
+      fxVault,
+      w,
+      h,
+      playhead,
+      Math.floor(playhead * 30),
+      media.getDrawable
+    );
+    return await new Promise((resolve, reject) => {
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to encode PNG'))), 'image/png');
+    });
+  } finally {
+    media.dispose();
+  }
 }
 
 export async function exportProjectAudioWav(
@@ -457,13 +679,21 @@ export async function renderSegmentPreview(params: {
   assetMetaMap: Map<string, AssetMeta>;
   videoUrlCache: Map<string, string>;
   audioBufferCache: Map<string, AudioBuffer>;
-  expVid: HTMLVideoElement;
+  expVid?: HTMLVideoElement;
   startSec: number;
   endSec: number;
   onProgress?: (pct: number) => void;
 }): Promise<{ videoUrl: string; poster: string; duration: number; width: number; height: number }> {
-  const { project, fxVault, assetMetaMap, videoUrlCache, audioBufferCache, expVid, startSec, endSec, onProgress } =
-    params;
+  const {
+    project,
+    fxVault,
+    assetMetaMap,
+    videoUrlCache,
+    audioBufferCache,
+    startSec,
+    endSec,
+    onProgress,
+  } = params;
 
   const { spans, total } = computeTimeline(project);
   const s0 = Math.max(0, Math.min(total, startSec));
@@ -477,82 +707,29 @@ export async function renderSegmentPreview(params: {
   const outH = Math.max(64, (Math.round(bh * sc) | 0) & ~1);
   const br = 1500000;
 
-  let expVidId: string | null = null;
-  const seekExportVideoExact = async (id: string, sec: number) => {
-    const u = videoUrlCache.get(id);
-    if (!u) return null;
-    if (expVidId !== id) {
-      expVidId = id;
-      expVid.src = u;
-      expVid.load();
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, 3000);
-        expVid.onloadeddata = () => {
-          clearTimeout(t);
-          r();
-        };
-        expVid.onerror = () => {
-          clearTimeout(t);
-          r();
-        };
-      });
-    }
-    const cl = Math.max(0, Math.min((expVid.duration || 60) - 0.02, sec));
-    if (Math.abs((expVid.currentTime || 0) - cl) > 0.01 || expVid.readyState < 2) {
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, 350);
-        const dn = () => {
-          expVid.removeEventListener('seeked', dn);
-          clearTimeout(t);
-          r();
-        };
-        expVid.addEventListener('seeked', dn);
-        try {
-          expVid.currentTime = cl;
-        } catch {
-          dn();
-        }
-      });
-    }
-    const m = assetMetaMap.get(id);
-    return expVid.readyState >= 2
-      ? { el: expVid, w: m?.width || expVid.videoWidth || 720, h: m?.height || expVid.videoHeight || 1280 }
-      : null;
-  };
+  const media = createMediaResources(assetMetaMap, videoUrlCache);
 
-  const full = new Map<string, ImageBitmap>();
-  const clr = () => {
-    for (const b of full.values()) {
-      try {
-        b.close();
-      } catch {}
+  let lastPct = -1;
+  const emitPct = (pct: number) => {
+    if (pct !== lastPct) {
+      lastPct = pct;
+      onProgress?.(pct);
     }
-    full.clear();
-  };
-
-  const getD = async (tr: Track, lt: number) => {
-    if (tr.type === 'video' && tr.asset) {
-      return await seekExportVideoExact(tr.asset, (tr.in || 0) + lt * (tr.speed || 1));
-    }
-    if (!tr.asset) return null;
-    const rec = await idbGetAsset(tr.asset);
-    if (!rec) return null;
-    if (!full.has(tr.asset)) {
-      clr();
-      full.set(tr.asset, await createImageBitmap(rec.blob));
-    }
-    const b = full.get(tr.asset)!;
-    return { el: b, w: b.width, h: b.height };
   };
 
   try {
+    try {
+      await document.fonts?.ready;
+    } catch {}
+
     const expC = document.createElement('canvas');
     expC.width = outW;
     expC.height = outH;
-    const ectx = expC.getContext('2d')!;
+    const ectx = expC.getContext('2d', { alpha: false })!;
     const tailC = document.createElement('canvas');
     tailC.width = outW;
     tailC.height = outH;
+    const tailCtx = tailC.getContext('2d', { alpha: false })!;
 
     let segAudio: AudioBuffer | null = null;
     try {
@@ -571,15 +748,17 @@ export async function renderSegmentPreview(params: {
     } catch {}
 
     let mode: 'mp4' | 'webm' | null = null;
-    let vCfg = await probeVideoConfig(['avc1.42E01E', 'avc1.42001f'], outW, outH, fps, br);
+    let vCfg = await probeVideoConfig(getH264Candidates(outW, outH), outW, outH, fps, br);
     let aCfg: AudioEncoderConfig | null = null;
+    const aSr = segAudio?.sampleRate || 48000;
+    const aCh = segAudio ? Math.min(2, segAudio.numberOfChannels) : 2;
     if (vCfg) {
-      if (segAudio) aCfg = await probeAudioConfig(['mp4a.40.2']);
+      if (segAudio) aCfg = await probeAudioConfig(['mp4a.40.2'], aSr, aCh);
       mode = 'mp4';
     } else {
       vCfg = await probeVideoConfig(['vp09.00.10.08', 'vp8'], outW, outH, fps, br);
       if (vCfg) {
-        if (segAudio) aCfg = await probeAudioConfig(['opus']);
+        if (segAudio) aCfg = await probeAudioConfig(['opus'], aSr, aCh);
         mode = 'webm';
       }
     }
@@ -587,113 +766,145 @@ export async function renderSegmentPreview(params: {
     let poster = '';
     const totF = Math.max(2, Math.ceil(segDur * fps));
     const posterFrame = Math.min(totF - 1, Math.floor(totF * 0.45));
-    let blob: Blob;
+    let blob: Blob | null = null;
 
     if (mode && vCfg) {
-      const isM = mode === 'mp4';
-      const mux = isM
-        ? new TinyMP4Muxer({ width: outW, height: outH, hasAudio: Boolean(segAudio && aCfg) })
-        : new TinyWebMMuxer({
-            width: outW,
-            height: outH,
-            vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
-            hasAudio: Boolean(segAudio && aCfg),
-          });
+      let vEnc: VideoEncoder | null = null;
+      let aEnc: AudioEncoder | null = null;
+      try {
+        const isM = mode === 'mp4';
+        const hasMuxAudio = Boolean(segAudio && aCfg);
+        const mux = isM
+          ? new TinyMP4Muxer({
+              width: outW,
+              height: outH,
+              hasAudio: hasMuxAudio,
+              sampleRate: aSr,
+              channels: aCh,
+            })
+          : new TinyWebMMuxer({
+              width: outW,
+              height: outH,
+              vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
+              hasAudio: hasMuxAudio,
+              sampleRate: aSr,
+              channels: aCh,
+            });
 
-      let eEnc: unknown = null;
-      const vEnc = new VideoEncoder({
-        output: (c, m) => {
-          const b = new Uint8Array(c.byteLength);
-          c.copyTo(b);
-          mux.addVideoSample(b, c.timestamp, c.duration || Math.round(1e6 / fps), c.type === 'key', m?.decoderConfig?.description);
-        },
-        error: (e) => {
-          eEnc = e;
-        },
-      });
-      vEnc.configure(vCfg);
-
-      if (segAudio && aCfg) {
-        const aEnc = new AudioEncoder({
+        let eEnc: unknown = null;
+        vEnc = new VideoEncoder({
           output: (c, m) => {
             const b = new Uint8Array(c.byteLength);
             c.copyTo(b);
-            mux.addAudioSample(b, c.timestamp, c.duration || 21333, m?.decoderConfig?.description);
+            mux.addVideoSample(
+              b,
+              c.timestamp,
+              c.duration || Math.round(1e6 / fps),
+              c.type === 'key',
+              m?.decoderConfig?.description
+            );
           },
           error: (e) => {
             eEnc = e;
           },
         });
-        aEnc.configure(aCfg);
-        const totS = segAudio.length;
-        const sr = segAudio.sampleRate;
-        const ch = segAudio.numberOfChannels;
-        for (let o = 0; o < totS; o += 1024) {
-          const nf = Math.min(1024, totS - o);
-          const pl = new Float32Array(nf * ch);
-          for (let c = 0; c < ch; c++) pl.set(segAudio.getChannelData(c).subarray(o, o + nf), c * nf);
-          const ad = new AudioData({
-            format: 'f32-planar',
-            sampleRate: sr,
-            numberOfFrames: nf,
-            numberOfChannels: ch,
-            timestamp: Math.round((o / sr) * 1e6),
-            data: pl,
-          });
-          aEnc.encode(ad);
-          ad.close();
-        }
-        await aEnc.flush();
-        aEnc.close();
-      }
+        vEnc.configure(vCfg);
 
-      let lastI = -1;
-      let tailI = -1;
-      for (let f = 0; f < totF; f++) {
-        if (eEnc) throw eEnc;
-        const relT = f / fps;
-        const absT = s0 + relT;
-        const { curIndex } = await drawSceneFrame(
-          ectx,
-          project,
-          fxVault,
-          outW,
-          outH,
-          absT,
-          Math.floor(absT * fps),
-          getD,
-          tailC,
-          tailI
-        );
-        if (f === posterFrame || !poster) {
-          try {
-            poster = expC.toDataURL('image/jpeg', 0.78);
-          } catch {}
+        if (segAudio && aCfg) {
+          aEnc = new AudioEncoder({
+            output: (c, m) => {
+              const b = new Uint8Array(c.byteLength);
+              c.copyTo(b);
+              mux.addAudioSample(b, c.timestamp, c.duration || 21333, m?.decoderConfig?.description);
+            },
+            error: (e) => {
+              eEnc = e;
+            },
+          });
+          aEnc.configure(aCfg);
+          await encodeAudioBuffer(aEnc, segAudio, () => eEnc);
+          if (eEnc) throw eEnc;
+          await aEnc.flush();
+          aEnc.close();
+          aEnc = null;
         }
-        if (curIndex !== lastI) {
-          if (lastI >= 0) {
-            tailC.getContext('2d')!.drawImage(expC, 0, 0);
-            tailI = lastI;
+
+        let lastI = -1;
+        let tailI = -1;
+        for (let f = 0; f < totF; f++) {
+          if (eEnc) throw eEnc;
+          const relT = f / fps;
+          const absT = s0 + relT;
+          const { curIndex } = await drawSceneFrame(
+            ectx,
+            project,
+            fxVault,
+            outW,
+            outH,
+            absT,
+            Math.floor(absT * fps),
+            media.getDrawable,
+            tailC,
+            tailI
+          );
+          if (f === posterFrame || !poster) {
+            try {
+              poster = expC.toDataURL('image/jpeg', 0.78);
+            } catch {}
           }
-          lastI = curIndex;
+          if (curIndex !== lastI) {
+            if (lastI >= 0) {
+              tailCtx.drawImage(expC, 0, 0);
+              tailI = lastI;
+            }
+            lastI = curIndex;
+          }
+          while (vEnc.encodeQueueSize > 3) {
+            await new Promise((r) => setTimeout(r, 4));
+            if (eEnc) throw eEnc;
+          }
+          const tsUs = Math.round((f * 1e6) / fps);
+          const nextTsUs = Math.round(((f + 1) * 1e6) / fps);
+          const vf = new VideoFrame(expC, {
+            timestamp: tsUs,
+            duration: Math.max(1, nextTsUs - tsUs),
+          });
+          vEnc.encode(vf, { keyFrame: f % fps === 0 });
+          vf.close();
+          emitPct(Math.min(95, Math.round(((f + 1) / totF) * 95)));
+          if (f % 8 === 0) await new Promise((r) => setTimeout(r, 0));
         }
-        while (vEnc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
-        const vf = new VideoFrame(expC, { timestamp: Math.round(relT * 1e6), duration: Math.round(1e6 / fps) });
-        vEnc.encode(vf, { keyFrame: f % fps === 0 });
-        vf.close();
-        onProgress?.(Math.min(95, Math.round(((f + 1) / totF) * 95)));
-        if (f % 6 === 0) await new Promise((r) => setTimeout(r, 0));
+        await vEnc.flush();
+        vEnc.close();
+        vEnc = null;
+        if (eEnc) throw eEnc;
+        blob = mux.finalizeBlob();
+      } catch {
+        try {
+          if (vEnc && vEnc.state !== 'closed') vEnc.close();
+        } catch {}
+        try {
+          if (aEnc && aEnc.state !== 'closed') aEnc.close();
+        } catch {}
+        blob = null;
       }
-      await vEnc.flush();
-      vEnc.close();
-      if (eEnc) throw eEnc;
-      blob = mux.finalizeBlob();
-    } else {
+    }
+
+    if (!blob) {
       const mc =
-        ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) =>
-          MediaRecorder.isTypeSupported(m)
-        ) || '';
-      const stream = expC.captureStream(fps);
+        [
+          'video/mp4',
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+        ].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const baseStream = expC.captureStream(0);
+      const vidTrack = baseStream.getVideoTracks()[0] as
+        | (MediaStreamTrack & { requestFrame?: () => void })
+        | undefined;
+      const canManualFrame = typeof vidTrack?.requestFrame === 'function';
+      const stream = canManualFrame ? baseStream : expC.captureStream(fps);
+
       const rec = new MediaRecorder(stream, mc ? { mimeType: mc, videoBitsPerSecond: br } : {});
       const chunks: Blob[] = [];
       rec.ondataavailable = (e) => {
@@ -704,6 +915,7 @@ export async function renderSegmentPreview(params: {
       });
       rec.start(200);
       const t0 = performance.now();
+      const frameMs = 1000 / fps;
       let lastI = -1;
       let tailI = -1;
       let f = 0;
@@ -711,7 +923,23 @@ export async function renderSegmentPreview(params: {
         const el = (performance.now() - t0) / 1000;
         if (el >= segDur) break;
         const absT = s0 + el;
-        const { curIndex } = await drawSceneFrame(ectx, project, fxVault, outW, outH, absT, f++, getD, tailC, tailI);
+        const { curIndex } = await drawSceneFrame(
+          ectx,
+          project,
+          fxVault,
+          outW,
+          outH,
+          absT,
+          f++,
+          media.getDrawable,
+          tailC,
+          tailI
+        );
+        if (canManualFrame) {
+          try {
+            vidTrack!.requestFrame!();
+          } catch {}
+        }
         if (!poster || Math.abs(el - segDur * 0.45) < 0.08) {
           try {
             poster = expC.toDataURL('image/jpeg', 0.78);
@@ -719,20 +947,21 @@ export async function renderSegmentPreview(params: {
         }
         if (curIndex !== lastI) {
           if (lastI >= 0) {
-            tailC.getContext('2d')!.drawImage(expC, 0, 0);
+            tailCtx.drawImage(expC, 0, 0);
             tailI = lastI;
           }
           lastI = curIndex;
         }
-        onProgress?.(Math.min(95, Math.round((el / segDur) * 95)));
-        await new Promise((r) => setTimeout(r, Math.round(1000 / fps)));
+        emitPct(Math.min(95, Math.round((el / segDur) * 95)));
+        const waitMs = Math.max(4, Math.round(t0 + f * frameMs - performance.now()));
+        await new Promise((r) => setTimeout(r, waitMs));
       }
       rec.stop();
       await dnP;
       blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
     }
 
-    onProgress?.(100);
+    emitPct(100);
     return {
       videoUrl: URL.createObjectURL(blob),
       poster,
@@ -741,6 +970,6 @@ export async function renderSegmentPreview(params: {
       height: outH,
     };
   } finally {
-    clr();
+    media.dispose();
   }
 }

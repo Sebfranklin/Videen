@@ -1,7 +1,10 @@
 import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
+  Copy,
   Eye,
   Film,
   FolderOpen,
@@ -10,10 +13,12 @@ import {
   List,
   Plus,
   Scissors,
+  Sliders,
   Sparkles,
   Trash2,
   Type,
   Wand2,
+  X,
 } from 'lucide-react';
 import { emptyProject, getTrackDuration } from '../engine/renderer';
 import { formatTC, useStudio } from '../hooks/useStudioStore';
@@ -24,11 +29,14 @@ export const TimelinePanel: React.FC = () => {
     assets,
     assetMetaMap,
     selectedTrackId,
+    inspectorOpen,
     playingTrackIndex,
     playhead,
     totalDuration,
     aiBusy,
     setSelectedTrackId,
+    setInspectorOpen,
+    openClipInspector,
     setSelectedOverlayId,
     setActiveModal,
     setActiveTab,
@@ -37,6 +45,8 @@ export const TimelinePanel: React.FC = () => {
     handleUploadedFiles,
     addBlankCard,
     splitAtPlayhead,
+    duplicateTrack,
+    deleteTrack,
     moveTrack,
     scanAllMedia,
     autoPlaceCaptionsY,
@@ -53,10 +63,30 @@ export const TimelinePanel: React.FC = () => {
   const [quickPrompt, setQuickPrompt] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const openEditorForTrack = (id: string, index: number) => {
+  const selectedIndex = project.tracks.findIndex((t) => t.id === selectedTrackId);
+  const selectedTrack = selectedIndex >= 0 ? project.tracks[selectedIndex] : null;
+  const selectedSpan = selectedIndex >= 0 ? spans[selectedIndex] : null;
+
+  const selectClipOnTimeline = (id: string, index: number) => {
     setSelectedTrackId(id);
     const sp = spans[index];
-    if (sp) seek(sp.start + Math.min(0.3, sp.dur * 0.25));
+    if (sp) seek(sp.start + Math.min(0.25, sp.dur * 0.2));
+  };
+
+  const splitSelectedClip = () => {
+    if (!selectedSpan) {
+      splitAtPlayhead();
+      return;
+    }
+    const insideSelected = playhead > selectedSpan.start + 0.15 && playhead < selectedSpan.end - 0.15;
+    if (!insideSelected) {
+      if (selectedSpan.dur < 0.35) {
+        notify('Clip is too short to split cleanly', true);
+        return;
+      }
+      seek(selectedSpan.start + selectedSpan.dur * 0.5);
+    }
+    splitAtPlayhead();
   };
 
   const addOverlay = () => {
@@ -127,6 +157,92 @@ export const TimelinePanel: React.FC = () => {
         }}
       />
 
+      {/* FrontRow-Inspired Contextual Action Strip when a clip is selected on the timeline */}
+      {selectedTrack && !inspectorOpen && (
+        <div
+          className="rounded-xl bg-amber-400 text-zinc-950 px-1.5 py-1 flex items-center gap-1 overflow-x-auto no-scrollbar shadow-md border border-amber-300"
+          role="toolbar"
+          aria-label="Selected clip actions"
+        >
+          <button
+            type="button"
+            onClick={() => openClipInspector(selectedTrack.id)}
+            data-help-title="Edit Clip Details"
+            data-help-desc="Opens color filters, brightness, speed, framing, motion, and visual effects for this clip."
+            className="h-8 px-2.5 rounded-lg bg-zinc-950 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Edit</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={splitSelectedClip}
+            data-help-title="Split Clip"
+            data-help-desc="Cuts the selected clip into two pieces so you can trim or rearrange them."
+            className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            <span className="text-[9px]">Split</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedIndex <= 0}
+            onClick={() => moveTrack(selectedIndex, -1)}
+            data-help-title="Move Earlier"
+            data-help-desc="Shifts this clip earlier in the video sequence."
+            className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 disabled:opacity-35 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="text-[9px]">Earlier</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedIndex >= project.tracks.length - 1}
+            onClick={() => moveTrack(selectedIndex, 1)}
+            data-help-title="Move Later"
+            data-help-desc="Shifts this clip later in the video sequence."
+            className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 disabled:opacity-35 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+            <span className="text-[9px]">Later</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => duplicateTrack(selectedTrack.id)}
+            data-help-title="Duplicate Clip"
+            data-help-desc="Creates an exact copy of this clip right beside it."
+            className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span className="text-[9px]">Copy</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => deleteTrack(selectedTrack.id)}
+            data-help-title="Delete Clip"
+            data-help-desc="Removes this clip from your timeline (Undo brings it right back)."
+            className="h-8 px-2 rounded-lg hover:bg-red-600/15 text-red-900 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="text-[9px]">Delete</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedTrackId(null)}
+            aria-label="Deselect clip"
+            className="ml-auto w-7 h-7 rounded-lg hover:bg-zinc-950/15 flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Multi-Track Timeline OR Compact Vertical List */}
       {project.tracks.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center">
@@ -187,12 +303,12 @@ export const TimelinePanel: React.FC = () => {
                 className="relative w-full"
                 style={{ minWidth: `${timelineMinPx}px` }}
               >
-                {/* Playhead Needle across all lanes */}
+                {/* High-Contrast Playhead Needle across all lanes */}
                 <div
-                  className="pointer-events-none absolute top-0 bottom-0 z-20 w-[1.5px] bg-red-500"
+                  className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2px] bg-red-500 dark:bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)]"
                   style={{ left: `${playPct}%` }}
                 >
-                  <span className="absolute -top-0.5 -left-[4px] w-2.5 h-2.5 rounded-full bg-red-500 shadow" />
+                  <span className="absolute -top-0.5 -left-[4px] w-2.5 h-2.5 rounded-full bg-red-500 dark:bg-white ring-2 ring-zinc-950/60" />
                 </div>
 
                 {/* Time Ruler */}
@@ -221,7 +337,7 @@ export const TimelinePanel: React.FC = () => {
                   ))}
                 </div>
 
-                {/* V1 Lane: Clips */}
+                {/* V1 Lane: Clips + Inline Quick-Add Button */}
                 <div className="relative h-11 p-1 flex items-stretch gap-1 border-b border-zinc-200/60 dark:border-zinc-800/50">
                   {spans.map((sp, i) => {
                     const tr = sp.track;
@@ -233,15 +349,16 @@ export const TimelinePanel: React.FC = () => {
                       <button
                         key={tr.id}
                         type="button"
-                        onClick={() => openEditorForTrack(tr.id, i)}
+                        onClick={() => selectClipOnTimeline(tr.id, i)}
+                        onDoubleClick={() => openClipInspector(tr.id)}
                         style={{ flex: Math.max(0.25, sp.dur) }}
                         data-help-title={`Clip ${i + 1}: ${tr.label || 'Clip'}`}
-                        data-help-desc="Tap to edit this clip's words, color filter, trim, speed, or move it earlier/later."
+                        data-help-desc="Tap once to select and show quick clip actions, or tap Edit / double-tap to customize colors, timing, and effects."
                         className={`relative h-full min-w-[56px] rounded-lg overflow-hidden text-left transition-all border ${
                           isSelected
-                            ? 'border-blue-500 ring-1 ring-blue-500/60'
+                            ? 'border-amber-400 ring-2 ring-amber-400/80'
                             : isPlayingHere
-                            ? 'border-zinc-400 dark:border-zinc-500'
+                            ? 'border-zinc-400 dark:border-zinc-400'
                             : 'border-zinc-300/70 dark:border-zinc-700/70 hover:border-zinc-400'
                         }`}
                       >
@@ -269,6 +386,12 @@ export const TimelinePanel: React.FC = () => {
                             )}
                           </div>
                         )}
+                        {isSelected && (
+                          <>
+                            <span className="absolute inset-y-0 left-0 w-1 bg-amber-400 z-20" />
+                            <span className="absolute inset-y-0 right-0 w-1 bg-amber-400 z-20" />
+                          </>
+                        )}
                         <div className="relative z-10 h-full px-1.5 py-0.5 bg-gradient-to-t from-black/75 via-black/30 to-black/15 flex flex-col justify-between text-white">
                           <span className="text-[10px] font-semibold truncate leading-tight">
                             {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
@@ -280,6 +403,18 @@ export const TimelinePanel: React.FC = () => {
                       </button>
                     );
                   })}
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Add clip at end"
+                    aria-label="Add clip to timeline"
+                    data-help-title="Add Clip Here"
+                    data-help-desc="Adds a new photo or video clip directly onto the end of your timeline."
+                    className="w-8 h-full rounded-lg bg-zinc-200/80 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 border border-dashed border-zinc-400/60 dark:border-zinc-600 text-zinc-700 dark:text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
                 </div>
 
                 {/* T1 Lane: Timed Captions */}
@@ -383,12 +518,12 @@ export const TimelinePanel: React.FC = () => {
             return (
               <div
                 key={tr.id}
-                onClick={() => openEditorForTrack(tr.id, i)}
+                onClick={() => selectClipOnTimeline(tr.id, i)}
                 role="button"
                 tabIndex={0}
                 className={`flex items-center gap-2.5 p-2 cursor-pointer transition-colors ${
                   isSelected
-                    ? 'bg-blue-50/70 dark:bg-blue-950/30'
+                    ? 'bg-amber-50/70 dark:bg-amber-950/25'
                     : isPlayingHere
                     ? 'bg-zinc-50 dark:bg-zinc-800/40'
                     : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/30'
@@ -423,6 +558,13 @@ export const TimelinePanel: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => openClipInspector(tr.id)}
+                    className="h-7 px-2 rounded-lg bg-blue-600 text-white text-[11px] font-semibold"
+                  >
+                    Edit
+                  </button>
                   <button
                     type="button"
                     disabled={i === 0}
@@ -644,6 +786,7 @@ export const TimelinePanel: React.FC = () => {
               onClick={() => {
                 replaceProject(emptyProject());
                 setSelectedTrackId(null);
+                setInspectorOpen(false);
                 seek(0);
                 setConfirmReset(false);
                 notify('Started blank project');

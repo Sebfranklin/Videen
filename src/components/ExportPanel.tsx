@@ -24,16 +24,24 @@ export const ExportPanel: React.FC = () => {
 
   const estBytes = () => {
     const hd = exportOptions.res === '1080p';
-    const br = hd ? 8000000 : 4000000;
+    const baseBr =
+      exportOptions.quality === 'high'
+        ? 5800000
+        : exportOptions.quality === 'compact'
+        ? 1800000
+        : 3400000;
+    const br = Math.round(baseBr * (hd ? 1.65 : 1));
     const b = (totalDuration * (br + 128000)) / 8;
     return b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB';
   };
 
   const downloadFile = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = filename;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
 
   return (

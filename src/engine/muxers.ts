@@ -13,10 +13,23 @@ const catBytes = (...parts: Array<Uint8Array | ArrayLike<number> | unknown[]>): 
   return res;
 };
 
-const ascB = (s: string): Uint8Array => new Uint8Array([...s].map((c) => c.charCodeAt(0)));
+const ascB = (s: string): Uint8Array => {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+};
+
 const u32b = (v: number): Uint8Array =>
   new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
+
 const u16b = (v: number): Uint8Array => new Uint8Array([(v >>> 8) & 255, v & 255]);
+
+const toU8 = (s: AllowSharedBufferSource): Uint8Array =>
+  s instanceof Uint8Array
+    ? s
+    : ArrayBuffer.isView(s)
+      ? new Uint8Array(s.buffer, s.byteOffset, s.byteLength)
+      : new Uint8Array(s);
 
 interface VideoSample {
   data: Uint8Array;
@@ -201,12 +214,6 @@ export class TinyMP4Muxer {
     isKey: boolean,
     desc?: AllowSharedBufferSource
   ): void {
-    const toU8 = (s: AllowSharedBufferSource) =>
-      s instanceof Uint8Array
-        ? s
-        : ArrayBuffer.isView(s)
-          ? new Uint8Array(s.buffer, s.byteOffset, s.byteLength)
-          : new Uint8Array(s);
     const b = toU8(raw);
     const { avcc, sps, pps } = TinyMP4Muxer.toAvccAndExtractParams(b);
     if (desc && !this.avcC) {
@@ -228,18 +235,14 @@ export class TinyMP4Muxer {
     durUs: number,
     desc?: AllowSharedBufferSource
   ): void {
-    const toU8 = (s: AllowSharedBufferSource) =>
-      s instanceof Uint8Array
-        ? s
-        : ArrayBuffer.isView(s)
-          ? new Uint8Array(s.buffer, s.byteOffset, s.byteLength)
-          : new Uint8Array(s);
     let d = toU8(raw);
     if (d.length > 7 && d[0] === 0xff && (d[1] & 0xf0) === 0xf0) {
       d = d.subarray(d[1] & 1 ? 7 : 9);
     }
+    if (!d.length) return;
     if (desc && !this.asc) {
-      this.asc = toU8(desc);
+      const parsed = toU8(desc);
+      if (parsed.length >= 2) this.asc = parsed;
     }
     this.aSamples.push({
       data: d,
@@ -251,12 +254,41 @@ export class TinyMP4Muxer {
   finalizeBlob(): Blob {
     if (!this.vSamples.length) throw new Error('No video samples encoded');
     if (!this.avcC) throw new Error('Missing H.264 SPS/PPS');
+
     const bx = (t: string, ...p: Uint8Array[]) => {
-      const b = catBytes(...p);
-      return catBytes(u32b(8 + b.length), ascB(t), b);
+      let tot = 0;
+      for (const x of p) tot += x.length;
+      const out = new Uint8Array(8 + tot);
+      const dv = new DataView(out.buffer);
+      dv.setUint32(0, 8 + tot, false);
+      for (let i = 0; i < 4; i++) out[4 + i] = t.charCodeAt(i);
+      let off = 8;
+      for (const x of p) {
+        out.set(x, off);
+        off += x.length;
+      }
+      return out;
     };
-    const fbx = (t: string, v: number, fl: number, ...p: Uint8Array[]) =>
-      bx(t, new Uint8Array([v & 255, (fl >>> 16) & 255, (fl >>> 8) & 255, fl & 255]), ...p);
+
+    const fbx = (t: string, v: number, fl: number, ...p: Uint8Array[]) => {
+      let tot = 0;
+      for (const x of p) tot += x.length;
+      const out = new Uint8Array(12 + tot);
+      const dv = new DataView(out.buffer);
+      dv.setUint32(0, 12 + tot, false);
+      for (let i = 0; i < 4; i++) out[4 + i] = t.charCodeAt(i);
+      out[8] = v & 255;
+      out[9] = (fl >>> 16) & 255;
+      out[10] = (fl >>> 8) & 255;
+      out[11] = fl & 255;
+      let off = 12;
+      for (const x of p) {
+        out.set(x, off);
+        off += x.length;
+      }
+      return out;
+    };
+
     const ftyp = bx('ftyp', ascB('isom'), u32b(0x200), ascB('isomiso2avc1mp41'));
     const mc: Uint8Array[] = [];
     const vOff: number[] = [];
@@ -264,8 +296,11 @@ export class TinyMP4Muxer {
     let cur = 0;
     let vi = 0;
     let ai = 0;
-    while (vi < this.vSamples.length || ai < this.aSamples.length) {
-      if (ai < this.aSamples.length && (vi >= this.vSamples.length || this.aSamples[ai].ts <= this.vSamples[vi].ts)) {
+    const useA = this.hasAudio && this.aSamples.length > 0;
+    const aLen = useA ? this.aSamples.length : 0;
+
+    while (vi < this.vSamples.length || ai < aLen) {
+      if (ai < aLen && (vi >= this.vSamples.length || this.aSamples[ai].ts <= this.vSamples[vi].ts)) {
         aOff.push(cur);
         mc.push(this.aSamples[ai].data);
         cur += this.aSamples[ai++].data.length;
@@ -275,6 +310,7 @@ export class TinyMP4Muxer {
         cur += this.vSamples[vi++].data.length;
       }
     }
+
     const vSc = 9e4;
     const vSr = this.vSamples.map((s) => Math.round((s.ts * vSc) / 1e6)).sort((a, b) => a - b);
     let ctts = false;
@@ -300,9 +336,10 @@ export class TinyMP4Muxer {
       vStsz.push(s.data.length);
       if (pts + dlt > mxV) mxV = pts + dlt;
     }
+    if (!vStss.length) vStss.push(1);
     const vMs = Math.round((mxV * 1e3) / vSc);
+
     const aSc = this.sampleRate;
-    const useA = this.hasAudio && this.aSamples.length > 0;
     let mxA = 0;
     const aStts: Array<{ c: number; d: number }> = [];
     const aStsz: number[] = [];
@@ -323,6 +360,7 @@ export class TinyMP4Muxer {
     }
     const aMs = useA ? Math.round((mxA * 1e3) / aSc) : 0;
     const mMs = Math.max(vMs, aMs);
+
     const mat = catBytes(
       u32b(0x10000),
       u32b(0),
@@ -334,11 +372,56 @@ export class TinyMP4Muxer {
       u32b(0),
       u32b(0x40000000)
     );
-    const stco = (o: number[], b: number) => fbx('stco', 0, 0, u32b(o.length), ...o.map((x) => u32b(x + b)));
+
+    const packU32Payload = (vals: number[], addend = 0, prefix?: number): Uint8Array => {
+      const hasPrefix = prefix !== undefined;
+      const buf = new Uint8Array((vals.length + (hasPrefix ? 2 : 1)) * 4);
+      const dv = new DataView(buf.buffer);
+      let off = 0;
+      if (hasPrefix) {
+        dv.setUint32(off, prefix >>> 0, false);
+        off += 4;
+      }
+      dv.setUint32(off, vals.length >>> 0, false);
+      off += 4;
+      for (let i = 0; i < vals.length; i++) {
+        dv.setUint32(off, (vals[i] + addend) >>> 0, false);
+        off += 4;
+      }
+      return buf;
+    };
+
+    const packPairPayload = (rows: Array<[number, number]>): Uint8Array => {
+      const buf = new Uint8Array(4 + rows.length * 8);
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(0, rows.length >>> 0, false);
+      let off = 4;
+      for (let i = 0; i < rows.length; i++) {
+        dv.setUint32(off, rows[i][0] >>> 0, false);
+        dv.setUint32(off + 4, rows[i][1] >>> 0, false);
+        off += 8;
+      }
+      return buf;
+    };
+
+    const stco = (o: number[], b: number) => fbx('stco', 0, 0, packU32Payload(o, b));
     const stsc = () => fbx('stsc', 0, 0, u32b(1), u32b(1), u32b(1), u32b(1));
-    const stsz = (s: number[]) => fbx('stsz', 0, 0, u32b(0), u32b(s.length), ...s.map(u32b));
+    const stsz = (s: number[]) => fbx('stsz', 0, 0, packU32Payload(s, 0, 0));
     const stts = (r: Array<{ c: number; d: number }>) =>
-      fbx('stts', 0, 0, u32b(r.length), ...r.flatMap((x) => [u32b(x.c), u32b(x.d)]));
+      fbx('stts', 0, 0, packPairPayload(r.map((x) => [x.c, x.d])));
+
+    const dinf = bx('dinf', fbx('dref', 0, 0, u32b(1), fbx('url ', 0, 1)));
+    const vSttsBox = stts(vStts);
+    const vCttsBox = ctts
+      ? fbx('ctts', 1, 0, packPairPayload(vCtts.map((x) => [x.c, x.o])))
+      : null;
+    const vStssBox = fbx('stss', 0, 0, packU32Payload(vStss));
+    const vStscBox = stsc();
+    const vStszBox = stsz(vStsz);
+
+    const aSttsBox = useA ? stts(aStts) : null;
+    const aStscBox = useA ? stsc() : null;
+    const aStszBox = useA ? stsz(aStsz) : null;
 
     const mkMoov = (base: number) => {
       const mvhd = fbx(
@@ -356,7 +439,6 @@ export class TinyMP4Muxer {
         new Uint8Array(24),
         u32b(useA ? 3 : 2)
       );
-      const dinf = bx('dinf', fbx('dref', 0, 0, u32b(1), fbx('url ', 0, 1)));
       const avc1 = bx(
         'avc1',
         new Uint8Array(6),
@@ -374,18 +456,10 @@ export class TinyMP4Muxer {
         bx('avcC', this.avcC!),
         bx('colr', ascB('nclx'), u16b(1), u16b(1), u16b(1), new Uint8Array([0]))
       );
-      const vt: Uint8Array[] = [fbx('stsd', 0, 0, u32b(1), avc1), stts(vStts)];
-      if (ctts) {
-        vt.push(
-          fbx('ctts', 1, 0, u32b(vCtts.length), ...vCtts.flatMap((x) => [u32b(x.c), u32b(x.o)]))
-        );
-      }
-      vt.push(
-        fbx('stss', 0, 0, u32b(vStss.length), ...vStss.map(u32b)),
-        stsc(),
-        stsz(vStsz),
-        stco(vOff, base)
-      );
+      const vt: Uint8Array[] = [fbx('stsd', 0, 0, u32b(1), avc1), vSttsBox];
+      if (vCttsBox) vt.push(vCttsBox);
+      vt.push(vStssBox, vStscBox, vStszBox, stco(vOff, base));
+
       const trs = [
         bx(
           'trak',
@@ -466,7 +540,14 @@ export class TinyMP4Muxer {
                 'minf',
                 fbx('smhd', 0, 0, new Uint8Array(4)),
                 dinf,
-                bx('stbl', fbx('stsd', 0, 0, u32b(1), mp4a), stts(aStts), stsc(), stsz(aStsz), stco(aOff, base))
+                bx(
+                  'stbl',
+                  fbx('stsd', 0, 0, u32b(1), mp4a),
+                  aSttsBox!,
+                  aStscBox!,
+                  aStszBox!,
+                  stco(aOff, base)
+                )
               )
             )
           )
@@ -478,7 +559,9 @@ export class TinyMP4Muxer {
     const m0 = mkMoov(0);
     const moov = mkMoov(ftyp.length + m0.length + 8);
     const mh = catBytes(u32b(8 + cur), ascB('mdat'));
-    return new Blob([ftyp as BlobPart, moov as BlobPart, mh as BlobPart, ...(mc as BlobPart[])], { type: 'video/mp4' });
+    return new Blob([ftyp as BlobPart, moov as BlobPart, mh as BlobPart, ...(mc as BlobPart[])], {
+      type: 'video/mp4',
+    });
   }
 }
 
@@ -522,25 +605,34 @@ export class TinyWebMMuxer {
     this.channels = channels;
   }
 
-  addVideoSample(b: AllowSharedBufferSource, tsUs: number, dUs: number, k: boolean, _desc?: AllowSharedBufferSource): void {
+  addVideoSample(
+    b: AllowSharedBufferSource,
+    tsUs: number,
+    dUs: number,
+    k: boolean,
+    _desc?: AllowSharedBufferSource
+  ): void {
     const ms = Math.max(0, Math.round(tsUs / 1e3));
     const d = Math.max(1, Math.round((dUs || 33333) / 1e3));
     if (ms + d > this.maxMs) this.maxMs = ms + d;
-    const u8 = b instanceof Uint8Array ? b : ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(b);
-    this.pk.push({ t: 1, ms, k: !!k, d: u8 });
+    this.pk.push({ t: 1, ms, k: !!k, d: toU8(b) });
   }
 
-  addAudioSample(b: AllowSharedBufferSource, tsUs: number, dUs: number, _desc?: AllowSharedBufferSource): void {
+  addAudioSample(
+    b: AllowSharedBufferSource,
+    tsUs: number,
+    dUs: number,
+    _desc?: AllowSharedBufferSource
+  ): void {
     const ms = Math.max(0, Math.round(tsUs / 1e3));
     const d = Math.max(1, Math.round((dUs || 2e4) / 1e3));
     if (ms + d > this.maxMs) this.maxMs = ms + d;
-    const u8 = b instanceof Uint8Array ? b : ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(b);
-    this.pk.push({ t: 2, ms, k: true, d: u8 });
+    this.pk.push({ t: 2, ms, k: true, d: toU8(b) });
   }
 
   finalizeBlob(): Blob {
     if (!this.pk.length) throw new Error('No WebM frames');
-    this.pk.sort((a, b) => a.ms - b.ms);
+    this.pk.sort((a, b) => a.ms - b.ms || a.t - b.t);
     const vn = (l: number) => {
       for (let n = 1; n <= 4; n++) {
         if (l <= (1 << (7 * n)) - 2) {
@@ -565,8 +657,19 @@ export class TinyWebMMuxer {
       return new Uint8Array(a);
     };
     const el = (id: number, ...p: Uint8Array[]) => {
-      const b = catBytes(...p);
-      return catBytes(idB(id), vn(b.length), b);
+      let tot = 0;
+      for (const x of p) tot += x.length;
+      const idBytes = idB(id);
+      const lenBytes = vn(tot);
+      const out = new Uint8Array(idBytes.length + lenBytes.length + tot);
+      out.set(idBytes, 0);
+      out.set(lenBytes, idBytes.length);
+      let off = idBytes.length + lenBytes.length;
+      for (const x of p) {
+        out.set(x, off);
+        off += x.length;
+      }
+      return out;
     };
     const ui = (v: number) => {
       if (!v) return new Uint8Array([0]);
@@ -642,7 +745,12 @@ export class TinyWebMMuxer {
     return new Blob(
       [
         hdr as BlobPart,
-        el(0x18538067, info, el(0x1654ae6b, ...te), ...cls.map((c) => el(0x1f43b675, el(0xe7, ui(c.ms)), ...c.bl))) as BlobPart,
+        el(
+          0x18538067,
+          info,
+          el(0x1654ae6b, ...te),
+          ...cls.map((c) => el(0x1f43b675, el(0xe7, ui(c.ms)), ...c.bl))
+        ) as BlobPart,
       ],
       { type: 'video/webm' }
     );

@@ -368,6 +368,8 @@ function wrapLines(ctx: CanvasRenderingContext2D, txt: string, maxW: number, max
   return out.slice(0, maxL);
 }
 
+const cardCache = new Map<string, HTMLCanvasElement>();
+
 function drawProceduralCard(ctx: CanvasRenderingContext2D, tr: Track, w: number, h: number): void {
   const c = tr.card || {
     headline: 'TITLE',
@@ -379,33 +381,44 @@ function drawProceduralCard(ctx: CanvasRenderingContext2D, tr: Track, w: number,
     textColor: '#FFFFFF',
     layout: 'center',
   };
+  const key = `${w}x${h}:${c.bg1}|${c.bg2}|${c.accent}|${c.textColor}|${c.layout}|${c.badge}|${c.headline}|${c.subtext}`;
+  const cached = cardCache.get(key);
+  if (cached) {
+    ctx.drawImage(cached, 0, 0);
+    return;
+  }
+
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const octx = off.getContext('2d');
+  const tctx = octx || ctx;
+
   const s = Math.min(w, h) / 720;
-  const g = ctx.createLinearGradient(0, 0, w * 0.25, h);
+  const g = tctx.createLinearGradient(0, 0, w * 0.25, h);
   g.addColorStop(0, c.bg1 || '#070B19');
   g.addColorStop(1, c.bg2 || '#143296');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
+  tctx.fillStyle = g;
+  tctx.fillRect(0, 0, w, h);
 
-  ctx.strokeStyle = 'rgba(255,255,255,.06)';
-  ctx.lineWidth = Math.max(1, 1.5 * s);
+  tctx.strokeStyle = 'rgba(255,255,255,.06)';
+  tctx.lineWidth = Math.max(1, 1.5 * s);
+  tctx.beginPath();
   for (let x = 0; x < w; x += 68 * s) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
+    tctx.moveTo(x, 0);
+    tctx.lineTo(x, h);
   }
   for (let y = 0; y < h; y += 68 * s) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
+    tctx.moveTo(0, y);
+    tctx.lineTo(w, y);
   }
+  tctx.stroke();
 
-  const r = ctx.createRadialGradient(w * 0.5, h * 0.42, 10, w * 0.5, h * 0.42, Math.max(w, h) * 0.65);
+  const r = tctx.createRadialGradient(w * 0.5, h * 0.42, 10, w * 0.5, h * 0.42, Math.max(w, h) * 0.65);
   r.addColorStop(0, (c.accent || '#2563EB') + '44');
   r.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = r;
-  ctx.fillRect(0, 0, w, h);
+  tctx.fillStyle = r;
+  tctx.fillRect(0, 0, w, h);
 
   const lay = c.layout || 'center';
   const al = lay === 'editorial' ? 'left' : 'center';
@@ -413,37 +426,46 @@ function drawProceduralCard(ctx: CanvasRenderingContext2D, tr: Track, w: number,
   const mx = w * 0.82;
   const cy = h * 0.42;
 
-  ctx.save();
-  ctx.textAlign = al;
-  ctx.textBaseline = 'middle';
+  tctx.save();
+  tctx.textAlign = al;
+  tctx.textBaseline = 'middle';
   if (c.badge) {
-    ctx.font = `700 ${Math.round(18 * s)}px "DM Sans", sans-serif`;
-    const bw = ctx.measureText(c.badge).width + 26 * s;
+    tctx.font = `700 ${Math.round(18 * s)}px "DM Sans", sans-serif`;
+    const bw = tctx.measureText(c.badge).width + 26 * s;
     const bh = 32 * s;
     const bx = al === 'left' ? ax : ax - bw / 2;
-    ctx.fillStyle = c.accent || '#DC2626';
-    ctx.beginPath();
-    ctx.roundRect(bx, cy - 95 * s, bw, bh, 8 * s);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(c.badge, al === 'left' ? bx + 13 * s : ax, cy - 95 * s + bh / 2 + 1);
+    tctx.fillStyle = c.accent || '#DC2626';
+    tctx.beginPath();
+    tctx.roundRect(bx, cy - 95 * s, bw, bh, 8 * s);
+    tctx.fill();
+    tctx.fillStyle = '#FFFFFF';
+    tctx.fillText(c.badge, al === 'left' ? bx + 13 * s : ax, cy - 95 * s + bh / 2 + 1);
   }
   const hs = (lay === 'bold' ? 62 : 52) * s;
-  ctx.font = `800 ${Math.round(hs)}px "DM Sans", sans-serif`;
-  const hl = wrapLines(ctx, c.headline || 'TITLE', mx, 4);
+  tctx.font = `800 ${Math.round(hs)}px "DM Sans", sans-serif`;
+  const hl = wrapLines(tctx, c.headline || 'TITLE', mx, 4);
   const lh = hs * 1.14;
   const y0 = cy - ((hl.length - 1) * lh) / 2;
-  ctx.fillStyle = c.textColor || '#FFFFFF';
-  hl.forEach((ln, i) => ctx.fillText(ln, ax, y0 + i * lh));
+  tctx.fillStyle = c.textColor || '#FFFFFF';
+  hl.forEach((ln, i) => tctx.fillText(ln, ax, y0 + i * lh));
 
   if (c.subtext) {
-    ctx.font = `500 ${Math.round(23 * s)}px "DM Sans", sans-serif`;
-    ctx.fillStyle = 'rgba(226,232,240,.9)';
-    const sl = wrapLines(ctx, c.subtext, mx, 2);
+    tctx.font = `500 ${Math.round(23 * s)}px "DM Sans", sans-serif`;
+    tctx.fillStyle = 'rgba(226,232,240,.9)';
+    const sl = wrapLines(tctx, c.subtext, mx, 2);
     const sy = y0 + hl.length * lh + 14 * s;
-    sl.forEach((ln, i) => ctx.fillText(ln, ax, sy + i * 28 * s));
+    sl.forEach((ln, i) => tctx.fillText(ln, ax, sy + i * 28 * s));
   }
-  ctx.restore();
+  tctx.restore();
+
+  if (octx) {
+    if (cardCache.size >= 12) {
+      const oldest = cardCache.keys().next().value;
+      if (oldest) cardCache.delete(oldest);
+    }
+    cardCache.set(key, off);
+    ctx.drawImage(off, 0, 0);
+  }
 }
 
 function applySafariSafeLook(

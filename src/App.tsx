@@ -67,9 +67,10 @@ function useIsSplitViewport(): boolean {
 }
 
 const StudioShell: React.FC = () => {
-  const { activeTab, setActiveTab, selectedTrackId, toast } = useStudio();
+  const { activeTab, setActiveTab, selectedTrackId, inspectorOpen, setInspectorOpen, toast } = useStudio();
   const isSplitViewport = useIsSplitViewport();
   const layoutMode: StageLayoutMode = isSplitViewport ? 'split' : 'stacked';
+  const showInspector = Boolean(inspectorOpen && selectedTrackId);
 
   return (
     <div className="h-dvh w-full flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
@@ -93,12 +94,15 @@ const StudioShell: React.FC = () => {
               aria-label="Studio Workspace Tabs"
             >
               {TABS.map(({ id, label, help, Icon }) => {
-                const active = activeTab === id && !selectedTrackId;
+                const active = activeTab === id && !showInspector;
                 return (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setActiveTab(id)}
+                    onClick={() => {
+                      setInspectorOpen(false);
+                      setActiveTab(id);
+                    }}
                     data-help-title={`${label} Tab`}
                     data-help-desc={help}
                     className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -116,7 +120,7 @@ const StudioShell: React.FC = () => {
           )}
 
           {/* Active Workspace Content */}
-          {selectedTrackId ? (
+          {showInspector ? (
             isSplitViewport ? (
               <div className="flex flex-1 min-h-0 flex-col">
                 <ClipInspector inline />
@@ -155,7 +159,10 @@ const StudioShell: React.FC = () => {
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setActiveTab(id)}
+                    onClick={() => {
+                      setInspectorOpen(false);
+                      setActiveTab(id);
+                    }}
                     data-help-title={`${label} Tab`}
                     data-help-desc={help}
                     className={`min-h-[42px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap ${

@@ -223,7 +223,7 @@ export const Modals: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
       onClick={close}
       role="dialog"
       aria-modal="true"
