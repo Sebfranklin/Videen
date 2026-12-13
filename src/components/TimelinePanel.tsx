@@ -148,10 +148,28 @@ export const TimelinePanel: React.FC = () => {
   const playPct = Math.max(0, Math.min(100, (playhead / durTotal) * 100));
   const timelineMinPx = Math.max(300, Math.round(durTotal * 46));
 
-  const seekFromLaneClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+  const scrubbingRef = useRef(false);
+
+  const seekFromClientX = (clientX: number, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     seek(pct * durTotal);
+  };
+
+  const onRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    scrubbingRef.current = true;
+    seekFromClientX(e.clientX, e.currentTarget);
+  };
+
+  const onRulerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrubbingRef.current) seekFromClientX(e.clientX, e.currentTarget);
+  };
+
+  const onRulerPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    scrubbingRef.current = false;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
   };
 
   const rulerMarks = [0, 0.25, 0.5, 0.75, 1].map((p) => ({
@@ -164,7 +182,7 @@ export const TimelinePanel: React.FC = () => {
   const audioLabel = [voiceName, bgmName].filter(Boolean).join(' + ');
 
   return (
-    <div className="flex flex-col gap-2 pb-2">
+    <div className="flex flex-col gap-2 pb-2 min-h-full">
       <input
         ref={fileInputRef}
         type="file"
@@ -474,10 +492,13 @@ export const TimelinePanel: React.FC = () => {
 
                 {/* Time Ruler */}
                 <div
-                  onClick={seekFromLaneClick}
+                  onPointerDown={onRulerPointerDown}
+                  onPointerMove={onRulerPointerMove}
+                  onPointerUp={onRulerPointerEnd}
+                  onPointerCancel={onRulerPointerEnd}
                   data-help-title="Timeline Ruler"
-                  data-help-desc="Tap anywhere along the time bar to jump straight to that moment."
-                  className="relative h-5 cursor-pointer select-none"
+                  data-help-desc="Drag along the time bar to scrub, or tap to jump to that moment."
+                  className="relative h-5 cursor-ew-resize touch-none select-none"
                 >
                   {rulerMarks.map((mk, idx) => (
                     <span
@@ -866,7 +887,7 @@ export const TimelinePanel: React.FC = () => {
       )}
 
       {/* Compact Quick AI Prompt Row + Skills Shortcut + View Mode Toggle */}
-      <form onSubmit={runQuickAi} className="flex items-center gap-1.5">
+      <form onSubmit={runQuickAi} className="flex items-center gap-1.5 mt-auto">
         <div className="flex-1 min-w-0 flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 focus-within:ring-1 focus-within:ring-blue-500">
           <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           <input

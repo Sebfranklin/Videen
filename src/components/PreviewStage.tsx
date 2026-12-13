@@ -118,15 +118,15 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   };
 
   const [rw, rh] = RATIOS[project.meta.ratio || '9:16'];
-  const ratio = project.meta.ratio || '9:16';
 
   const stageSectionClass = focusMode
     ? 'fixed inset-0 z-[55]'
     : stackedFullWidth
-    ? 'w-full shrink-0'
+    ? 'w-full h-full min-h-0'
     : 'h-full min-h-0';
 
   const hasCustomHeight = stackedFullWidth && customViewportDvh != null;
+  const scrubPct = totalDuration > 0 ? Math.max(0, Math.min(100, (playhead / totalDuration) * 100)) : 0;
 
   const viewportClass = focusMode
     ? 'flex-1 min-h-0 p-2'
@@ -135,11 +135,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     : stackedFullWidth
     ? compactStage
       ? 'w-full h-[18dvh] min-h-[118px] max-h-[155px] p-0.5'
-      : ratio === '16:9'
-      ? 'w-full aspect-video max-h-[34dvh] p-0.5'
-      : ratio === '5:4'
-      ? 'w-full aspect-[5/4] max-h-[34dvh] p-0.5'
-      : 'w-full h-[27dvh] min-h-[168px] max-h-[235px] p-0.5'
+      : 'w-full flex-1 min-h-[168px] max-h-[62dvh] p-0.5'
     : 'flex-1 min-h-0 p-2 md:p-4';
 
   return (
@@ -245,7 +241,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           aria-label="Video time slider"
           data-help-title="Time Scrubber"
           data-help-desc="Drag this slider left or right to jump to any moment in your video."
-          className="studio-scrubber w-full bg-zinc-800 rounded-full h-1 block"
+          style={{ ['--pct' as string]: `${scrubPct}%` } as React.CSSProperties}
+          className="studio-scrubber w-full block"
         />
       </div>
 

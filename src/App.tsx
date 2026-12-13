@@ -264,7 +264,7 @@ const EditorShell: React.FC = () => {
               ? ''
               : isSplitViewport
               ? 'h-full min-h-0 min-w-[240px] max-w-[78%] shrink-0'
-              : 'w-full shrink-0'
+              : 'w-full flex-1 min-h-0'
           }
           style={!focusMode && isSplitViewport ? { width: `${splitX}%` } : undefined}
         >
@@ -297,7 +297,7 @@ const EditorShell: React.FC = () => {
           </div>
         )}
 
-        <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
+        <section className={`${isSplitViewport ? 'flex-1' : 'shrink-0'} min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden`}>
           {/* Sub-panel Navigation Bar (returns cleanly to Timeline via Back button or Hardware Back key) */}
           {!showInspector && editorPanel !== 'timeline' && (
             <div className="h-10 px-2.5 sm:px-4 border-b border-zinc-200/80 dark:border-zinc-800/70 flex items-center justify-between gap-2 shrink-0">
@@ -322,14 +322,14 @@ const EditorShell: React.FC = () => {
                 <ClipInspector inline />
               </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
+              <div className="shrink-0 max-h-[46dvh] min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
                 <TimelinePanel />
                 <ClipInspector />
               </div>
             )
           ) : (
             <div
-              className={`flex-1 min-h-0 px-2.5 py-2 sm:p-4 ${
+              className={`${isSplitViewport ? 'flex-1' : 'shrink-0 max-h-[46dvh]'} min-h-0 px-2.5 py-2 sm:p-4 ${
                 editorPanel === 'ai' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto studio-scroll'
               }`}
             >
