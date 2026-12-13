@@ -295,7 +295,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
         />
 
         {/* Horizontal Scrollable Caption Actions */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
           <button
             type="button"
             onClick={handleSaveCaptions}
@@ -361,7 +361,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
         {/* Horizontal Scrollable Caption Styles */}
         <div>
           <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">Caption Style</label>
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex flex-wrap items-center gap-1.5">
             {CAPTION_PRESETS.map((p) => {
               const on = st.preset === p.id;
               return (
@@ -391,7 +391,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
         {/* Horizontal Scrollable Caption Animation */}
         <div>
           <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">Text Entrance</label>
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex flex-wrap items-center gap-1.5">
             {CAPTION_ANIMS.map((a) => {
               const on = st.anim === a.id;
               return (
@@ -656,7 +656,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           )}
 
           {bgm && (
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="w-28 shrink-0">
                 <label className="block text-[11px] text-zinc-500 mb-1">
                   Music {Math.round((bgm.vol ?? 0.2) * 100)}%
