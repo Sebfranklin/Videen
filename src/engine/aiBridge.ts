@@ -103,6 +103,17 @@ export const PROVIDER_PRESETS: Array<[string, string]> = [
   ['Ollama (Local)', 'http://localhost:11434/v1'],
 ];
 
+export const PRESET_SUGGESTED_MODELS: Record<string, string[]> = {
+  'https://api.openai.com/v1': ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini'],
+  'https://api.groq.com/openai/v1': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b'],
+  'https://openrouter.ai/api/v1': ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat'],
+  'https://api.together.xyz/v1': ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'Qwen/Qwen2.5-72B-Instruct-Turbo'],
+  'https://api.deepseek.com/v1': ['deepseek-chat', 'deepseek-reasoner'],
+  'https://api.mistral.ai/v1': ['mistral-small-latest', 'mistral-large-latest'],
+  'https://api.x.ai/v1': ['grok-3-mini', 'grok-3'],
+  'http://localhost:11434/v1': ['qwen2.5:7b', 'llama3.2', 'gemma3'],
+};
+
 export const formatTC = (sec: number): string => {
   const s = Math.max(0, sec || 0);
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
@@ -743,22 +754,51 @@ const isLocalEndpoint = (u: string): boolean => {
   }
 };
 
+const parseDirectModels = (j: unknown): string[] => {
+  const obj = (j && typeof j === 'object' ? j : {}) as Record<string, unknown>;
+  const arr = Array.isArray(obj?.data) ? obj.data : Array.isArray(obj?.models) ? obj.models : Array.isArray(j) ? j : [];
+  const ids = arr
+    .map((m: unknown) =>
+      typeof m === 'string'
+        ? m
+        : (m as { id?: string; name?: string })?.id || (m as { name?: string })?.name || ''
+    )
+    .filter(Boolean);
+  return Array.from(new Set(ids as string[])).sort((a, b) => a.localeCompare(b));
+};
+
+async function tryDirectBrowserModels(cleanBase: string, apiKey = ''): Promise<string[] | null> {
+  const key = apiKey.trim();
+  const tryUrl = async (url: string, withAuth: boolean): Promise<string[] | null> => {
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (withAuth && key) headers.Authorization = `Bearer ${key}`;
+      const r = await fetch(url, { headers });
+      if (r.ok) {
+        const j = await r.json();
+        const ids = parseDirectModels(j);
+        if (ids.length) return ids;
+      }
+      if (!r.ok && [401, 402, 403].includes(r.status) && withAuth && key) {
+        return await tryUrl(url, false);
+      }
+    } catch {}
+    return null;
+  };
+
+  const primary = await tryUrl(`${cleanBase}/models`, Boolean(key));
+  if (primary) return primary;
+  if (!/\/v\d+$/i.test(cleanBase)) {
+    return await tryUrl(`${cleanBase}/v1/models`, Boolean(key));
+  }
+  return null;
+}
+
 export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise<string[]> {
   const cleanBase = normBaseUrl(baseUrl);
   if (isLocalEndpoint(cleanBase)) {
-    try {
-      const headers: Record<string, string> = { Accept: 'application/json' };
-      if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
-      const r = await fetch(`${cleanBase}/models`, { headers });
-      if (r.ok) {
-        const j = await r.json();
-        const arr = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : [];
-        const ids = arr
-          .map((m: unknown) => (typeof m === 'string' ? m : (m as { id?: string; name?: string })?.id || (m as { name?: string })?.name || ''))
-          .filter(Boolean);
-        if (ids.length) return Array.from(new Set(ids as string[])).sort((a, b) => a.localeCompare(b));
-      }
-    } catch {}
+    const localModels = await tryDirectBrowserModels(cleanBase, apiKey);
+    if (localModels && localModels.length > 0) return localModels;
   }
 
   const res = await fetch('/api/provider/models', {
@@ -771,7 +811,16 @@ export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise
     payload = await res.json();
   } catch {}
   if (!res.ok) {
-    throw new Error(payload?.error || `Failed to list models (${res.status})`);
+    // Fallback to direct browser CORS request if server IP hit 402/403/5xx
+    if (!isLocalEndpoint(cleanBase)) {
+      const directModels = await tryDirectBrowserModels(cleanBase, apiKey);
+      if (directModels && directModels.length > 0) return directModels;
+    }
+    const errText = payload?.error || `Failed to list models (${res.status})`;
+    if (res.status === 402 && !errText.includes('402')) {
+      throw new Error(`402 Payment Required (${errText}). Check billing/credits or pick a model below.`);
+    }
+    throw new Error(errText);
   }
   return Array.isArray(payload?.models) ? payload!.models : [];
 }

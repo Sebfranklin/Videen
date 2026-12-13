@@ -255,3 +255,20 @@ export interface ProjectSnapshot {
   clips: number;
   j: string;
 }
+
+export type AppScreen = 'projects' | 'picker' | 'editor';
+export type PickerMode = 'new' | 'append';
+export type EditorPanel = 'timeline' | 'text' | 'audio' | 'overlay' | 'ai' | 'export';
+
+export interface SavedProjectRecord {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  duration: number;
+  clipCount: number;
+  ratio: AspectRatio;
+  thumbUrl?: string;
+  project: Project;
+}
+

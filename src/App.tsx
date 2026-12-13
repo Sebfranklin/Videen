@@ -1,51 +1,36 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Captions, Download, Film, Sparkles } from 'lucide-react';
-import { ActiveTab, StudioProvider, useStudio } from './hooks/useStudioStore';
+import {
+  ArrowLeft,
+  Download,
+  Eye,
+  Film,
+  Layers,
+  Move,
+  Music,
+  Palette,
+  Plus,
+  Scissors,
+  Sliders,
+  Sparkles,
+  Type,
+  Wand2,
+} from 'lucide-react';
+import { StudioProvider, useStudio } from './hooks/useStudioStore';
 import { AiStudioPanel } from './components/AiStudioPanel';
 import { CaptionsAudioPanel } from './components/CaptionsAudioPanel';
 import { ClipInspector } from './components/ClipInspector';
 import { ExportPanel } from './components/ExportPanel';
 import { GuideOverlay } from './components/GuideOverlay';
+import { MediaSelectView } from './components/MediaSelectView';
 import { Modals } from './components/Modals';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PreviewStage, StageLayoutMode } from './components/PreviewStage';
+import { ProjectsHub } from './components/ProjectsHub';
 import { TimelinePanel } from './components/TimelinePanel';
 import { TopBar } from './components/TopBar';
 
 const SPLIT_LS_KEY = 'royalcut_split_v1';
 const DEFAULT_SPLIT_X = 58;
-
-const TABS: Array<{
-  id: ActiveTab;
-  label: string;
-  help: string;
-  Icon: React.FC<{ className?: string }>;
-}> = [
-  {
-    id: 'clips',
-    label: 'Clips',
-    help: 'Add photos, videos, title cards, overlays, and reorder your sequence.',
-    Icon: Film,
-  },
-  {
-    id: 'text',
-    label: 'Text & Audio',
-    help: 'Write timed subtitles, pick caption styles, and add voiceover or music.',
-    Icon: Captions,
-  },
-  {
-    id: 'ai',
-    label: 'AI Editor',
-    help: 'Ask the AI in plain English to edit clips, add effects, and preview right in chat.',
-    Icon: Sparkles,
-  },
-  {
-    id: 'export',
-    label: 'Save Video',
-    help: 'Choose video quality and save your finished MP4 video to your device.',
-    Icon: Download,
-  },
-];
 
 function useIsSplitViewport(): boolean {
   const [isSplit, setIsSplit] = useState(() => {
@@ -69,8 +54,23 @@ function useIsSplitViewport(): boolean {
   return isSplit;
 }
 
-const StudioShell: React.FC = () => {
-  const { activeTab, setActiveTab, selectedTrackId, inspectorOpen, setInspectorOpen, focusMode, toast } = useStudio();
+const EditorShell: React.FC = () => {
+  const {
+    project,
+    editorPanel,
+    selectedTrackId,
+    inspectorOpen,
+    focusMode,
+    openEditorPanel,
+    openPicker,
+    openClipInspector,
+    splitAtPlayhead,
+    addBlankCard,
+    scanAllMedia,
+    goBack,
+    notify,
+  } = useStudio();
+
   const isSplitViewport = useIsSplitViewport();
   const layoutMode: StageLayoutMode = isSplitViewport ? 'split' : 'stacked';
   const showInspector = Boolean(inspectorOpen && selectedTrackId);
@@ -118,7 +118,6 @@ const StudioShell: React.FC = () => {
           setSplitX(Number(Math.max(28, Math.min(76, pct)).toFixed(1)));
         } else {
           const vh = Math.max(1, window.innerHeight);
-          // Account for scrubber + transport strip (~84px) below the canvas viewport
           const targetViewportPx = clientY - rect.top - 84;
           const dvh = (targetViewportPx / vh) * 100;
           setSplitY(Number(Math.max(15, Math.min(60, dvh)).toFixed(1)));
@@ -141,15 +140,124 @@ const StudioShell: React.FC = () => {
     [isSplitViewport]
   );
 
+  const openTargetClipTab = (tab: 'basics' | 'color' | 'motion' | 'fx') => {
+    const tid = selectedTrackId || project.tracks[0]?.id;
+    if (!tid) {
+      notify('Add a clip first', true);
+      return;
+    }
+    openClipInspector(tid, tab);
+  };
+
+  // Reference-inspired Horizontally Scrollable Bottom Tool Dock
+  const dockTools: Array<{
+    id: string;
+    label: string;
+    Icon: React.FC<{ className?: string }>;
+    accent?: boolean;
+    active?: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      id: 'add',
+      label: 'Add',
+      Icon: Plus,
+      accent: true,
+      onClick: () => openPicker('append'),
+    },
+    {
+      id: 'ai',
+      label: 'AI Studio',
+      Icon: Sparkles,
+      active: editorPanel === 'ai',
+      onClick: () => openEditorPanel('ai'),
+    },
+    {
+      id: 'text',
+      label: 'Subtitle',
+      Icon: Type,
+      active: editorPanel === 'text',
+      onClick: () => openEditorPanel('text'),
+    },
+    {
+      id: 'audio',
+      label: 'Audio',
+      Icon: Music,
+      active: editorPanel === 'audio',
+      onClick: () => openEditorPanel('audio'),
+    },
+    {
+      id: 'overlay',
+      label: 'Overlay',
+      Icon: Layers,
+      active: editorPanel === 'overlay',
+      onClick: () => openEditorPanel('overlay'),
+    },
+    {
+      id: 'trim',
+      label: 'Clip Edit',
+      Icon: Sliders,
+      onClick: () => openTargetClipTab('basics'),
+    },
+    {
+      id: 'fx',
+      label: 'FX',
+      Icon: Wand2,
+      onClick: () => openTargetClipTab('fx'),
+    },
+    {
+      id: 'split',
+      label: 'Split',
+      Icon: Scissors,
+      onClick: splitAtPlayhead,
+    },
+    {
+      id: 'motion',
+      label: 'Motion',
+      Icon: Move,
+      onClick: () => openTargetClipTab('motion'),
+    },
+    {
+      id: 'color',
+      label: 'Color',
+      Icon: Palette,
+      onClick: () => openTargetClipTab('color'),
+    },
+    {
+      id: 'card',
+      label: 'Title Card',
+      Icon: Film,
+      onClick: addBlankCard,
+    },
+    {
+      id: 'scan',
+      label: 'Scan',
+      Icon: Eye,
+      onClick: () => scanAllMedia(false),
+    },
+    {
+      id: 'export',
+      label: 'Export',
+      Icon: Download,
+      active: editorPanel === 'export',
+      onClick: () => openEditorPanel('export'),
+    },
+  ];
+
+  const subPanelLabel: Record<string, string> = {
+    text: 'Subtitles & Text',
+    audio: 'Voice & Music',
+    overlay: 'Overlays & Stickers',
+    ai: 'AI Studio',
+    export: 'Save & Export Video',
+  };
+
   return (
     <div className="h-dvh w-full flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
       <TopBar />
 
       {/* Main Responsive Workspace with Hand-Draggable Demarcation */}
-      <main
-        ref={mainRef}
-        className={`flex-1 min-h-0 flex ${isSplitViewport ? 'flex-row' : 'flex-col'}`}
-      >
+      <main ref={mainRef} className={`flex-1 min-h-0 flex ${isSplitViewport ? 'flex-row' : 'flex-col'}`}>
         <div
           className={
             focusMode
@@ -184,49 +292,30 @@ const StudioShell: React.FC = () => {
             <div
               className={`rounded-full transition-colors ${
                 isSplitViewport ? 'w-1 h-9' : 'w-10 h-1'
-              } ${
-                draggingSplit
-                  ? 'bg-blue-500'
-                  : 'bg-zinc-400/80 dark:bg-zinc-600'
-              }`}
+              } ${draggingSplit ? 'bg-blue-500' : 'bg-zinc-400/80 dark:bg-zinc-600'}`}
             />
           </div>
         )}
 
         <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
-          {/* Split-mode Top Tab Bar */}
-          {isSplitViewport && (
-            <nav
-              className="grid grid-cols-4 border-b border-zinc-200 dark:border-zinc-800/80 px-2 pt-1.5 gap-1 shrink-0"
-              aria-label="Studio Workspace Tabs"
-            >
-              {TABS.map(({ id, label, help, Icon }) => {
-                const active = activeTab === id && !showInspector;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setInspectorOpen(false);
-                      setActiveTab(id);
-                    }}
-                    data-help-title={`${label} Tab`}
-                    data-help-desc={help}
-                    className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                        : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+          {/* Sub-panel Navigation Bar (returns cleanly to Timeline via Back button or Hardware Back key) */}
+          {!showInspector && editorPanel !== 'timeline' && (
+            <div className="h-10 px-2.5 sm:px-4 border-b border-zinc-200/80 dark:border-zinc-800/70 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={goBack}
+                className="min-h-[34px] px-2 -ml-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-900 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Timeline</span>
+              </button>
+              <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 truncate">
+                {subPanelLabel[editorPanel] || ''}
+              </span>
+            </div>
           )}
 
-          {/* Active Workspace Content */}
+          {/* Active Tool / Timeline Content */}
           {showInspector ? (
             isSplitViewport ? (
               <div className="flex flex-1 min-h-0 flex-col">
@@ -234,57 +323,66 @@ const StudioShell: React.FC = () => {
               </div>
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
-                {activeTab === 'clips' && <TimelinePanel />}
-                {activeTab === 'text' && <CaptionsAudioPanel />}
-                {activeTab === 'ai' && <AiStudioPanel />}
-                {activeTab === 'export' && <ExportPanel />}
+                <TimelinePanel />
                 <ClipInspector />
               </div>
             )
           ) : (
             <div
               className={`flex-1 min-h-0 px-2.5 py-2 sm:p-4 ${
-                activeTab === 'ai' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto studio-scroll'
+                editorPanel === 'ai' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto studio-scroll'
               }`}
             >
-              {activeTab === 'clips' && <TimelinePanel />}
-              {activeTab === 'text' && <CaptionsAudioPanel />}
-              {activeTab === 'ai' && <AiStudioPanel />}
-              {activeTab === 'export' && <ExportPanel />}
+              {editorPanel === 'timeline' && <TimelinePanel />}
+              {editorPanel === 'text' && <CaptionsAudioPanel initialSection="captions" />}
+              {editorPanel === 'audio' && <CaptionsAudioPanel initialSection="audio" />}
+              {editorPanel === 'overlay' && <CaptionsAudioPanel initialSection="overlays" />}
+              {editorPanel === 'ai' && <AiStudioPanel />}
+              {editorPanel === 'export' && <ExportPanel />}
             </div>
           )}
 
-          {/* Mobile Portrait Fixed Thumb-Zone Bottom Tab Bar */}
-          {!isSplitViewport && (
+          {/* Horizontally Scrollable Bottom Tool Dock (Reference Style — replaces static 4-tab bar) */}
+          {!showInspector && editorPanel === 'timeline' && (
             <nav
-              className="grid grid-cols-4 border-t border-zinc-200 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md px-1 pt-0.5 pb-safe shrink-0 z-20"
-              aria-label="Mobile Navigation"
+              aria-label="Scrollable Editing Tools"
+              className="border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md px-1.5 py-1 pb-safe shrink-0 z-20"
             >
-              {TABS.map(({ id, label, help, Icon }) => {
-                const active = activeTab === id;
-                return (
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {dockTools.map(({ id, label, Icon, accent, active, onClick }) => (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => {
-                      setInspectorOpen(false);
-                      setActiveTab(id);
-                    }}
-                    data-help-title={`${label} Tab`}
-                    data-help-desc={help}
-                    className={`min-h-[42px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      active ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-500 dark:text-zinc-400'
+                    onClick={onClick}
+                    className={`min-w-[56px] min-h-[46px] px-2 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      accent
+                        ? 'text-blue-600 dark:text-blue-400 font-semibold hover:bg-blue-500/10'
+                        : active
+                        ? 'bg-zinc-100 dark:bg-zinc-900 text-blue-600 dark:text-blue-400'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-4 h-4 shrink-0" />
                     <span>{label}</span>
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </nav>
           )}
         </section>
       </main>
+    </div>
+  );
+};
+
+const StudioRouter: React.FC = () => {
+  const { screen, toast } = useStudio();
+
+  return (
+    <>
+      {screen === 'projects' && <ProjectsHub />}
+      {screen === 'picker' && <MediaSelectView />}
+      {screen === 'editor' && <EditorShell />}
 
       <Modals />
       <GuideOverlay />
@@ -302,14 +400,14 @@ const StudioShell: React.FC = () => {
           {toast.text}
         </div>
       )}
-    </div>
+    </>
   );
 };
 
 export default function App() {
   return (
     <StudioProvider>
-      <StudioShell />
+      <StudioRouter />
     </StudioProvider>
   );
 }

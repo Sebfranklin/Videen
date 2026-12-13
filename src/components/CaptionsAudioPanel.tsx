@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, Music, Trash2, Upload } from 'lucide-react';
+import { Layers, Mic, Music, Plus, Trash2, Upload } from 'lucide-react';
 import { CaptionAnim, CaptionPreset } from '../types/studio';
-import { formatTC, parseCaptionText } from '../engine/aiBridge';
+import { findCalmOverlaySpot, formatTC, parseCaptionText } from '../engine/aiBridge';
 import { drawWaveform } from '../engine/audio';
 import { useStudio } from '../hooks/useStudioStore';
 
@@ -20,7 +20,11 @@ const CAPTION_ANIMS: Array<{ id: CaptionAnim; label: string }> = [
   { id: 'none', label: 'No Motion' },
 ];
 
-export const CaptionsAudioPanel: React.FC = () => {
+export interface CaptionsAudioPanelProps {
+  initialSection?: 'captions' | 'audio' | 'overlays';
+}
+
+export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialSection = 'captions' }) => {
   const {
     project,
     assetMetaMap,
@@ -29,15 +33,21 @@ export const CaptionsAudioPanel: React.FC = () => {
     playhead,
     updateProject,
     pickAudioSlot,
+    setSelectedOverlayId,
+    setActiveModal,
     togglePlay,
     seek,
     notify,
   } = useStudio();
 
   const [capDraft, setCapDraft] = useState('');
-  const [subPane, setSubPane] = useState<'captions' | 'audio'>('captions');
+  const [subPane, setSubPane] = useState<'captions' | 'audio' | 'overlays'>(initialSection);
   const [tapLines, setTapLines] = useState<string[]>([]);
   const [tapIdx, setTapIdx] = useState(0);
+
+  useEffect(() => {
+    setSubPane(initialSection);
+  }, [initialSection]);
 
   const capDirtyRef = useRef(false);
   const voiceInputRef = useRef<HTMLInputElement | null>(null);
@@ -186,19 +196,41 @@ export const CaptionsAudioPanel: React.FC = () => {
 
   const st = project.captions.style;
 
+  const addSmartOverlay = () => {
+    const id = 'o_' + Math.random().toString(36).slice(2, 6);
+    const spot = findCalmOverlaySpot(project, playhead);
+    updateProject((d) => {
+      d.overlays.push({
+        id,
+        kind: 'pill',
+        text: '@ROYALCUT',
+        x: spot.x,
+        y: spot.y,
+        start: 0,
+        end: 999,
+        size: 20,
+        color: spot.color,
+        bg: spot.bg,
+      });
+    });
+    setSelectedOverlayId(id);
+    setActiveModal('overlay');
+    notify('Placed badge in calm open spot');
+  };
+
   return (
     <div className="flex flex-col gap-3.5 pb-4">
-      {/* Compact Mobile Section Switcher so Captions & Voice/Music don't crowd each other */}
-      <div className="md:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shrink-0">
+      {/* Compact Section Tabs: Subtitles | Voice & Music | Overlays */}
+      <div className="flex items-center gap-4 border-b border-zinc-200/80 dark:border-zinc-800/80 shrink-0 overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => setSubPane('captions')}
           data-help-title="Subtitles & Captions"
           data-help-desc="Write on-screen words and pick caption colors and styles."
-          className={`min-h-[34px] rounded-lg text-xs font-semibold transition-colors ${
+          className={`pb-2 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             subPane === 'captions'
-              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
-              : 'text-zinc-500 dark:text-zinc-400'
+              ? 'border-blue-600 text-zinc-950 dark:text-white'
+              : 'border-transparent text-zinc-500 dark:text-zinc-400'
           }`}
         >
           Subtitles ({project.captions.items.length})
@@ -208,18 +240,31 @@ export const CaptionsAudioPanel: React.FC = () => {
           onClick={() => setSubPane('audio')}
           data-help-title="Voice & Music"
           data-help-desc="Add voiceover or background music and balance volume levels."
-          className={`min-h-[34px] rounded-lg text-xs font-semibold transition-colors ${
+          className={`pb-2 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             subPane === 'audio'
-              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
-              : 'text-zinc-500 dark:text-zinc-400'
+              ? 'border-blue-600 text-zinc-950 dark:text-white'
+              : 'border-transparent text-zinc-500 dark:text-zinc-400'
           }`}
         >
           Voice &amp; Music
         </button>
+        <button
+          type="button"
+          onClick={() => setSubPane('overlays')}
+          data-help-title="Stickers & Overlays"
+          data-help-desc="Add badges, watermarks, and lower-thirds in calm spots on your video."
+          className={`pb-2 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
+            subPane === 'overlays'
+              ? 'border-blue-600 text-zinc-950 dark:text-white'
+              : 'border-transparent text-zinc-500 dark:text-zinc-400'
+          }`}
+        >
+          Overlays ({project.overlays.length})
+        </button>
       </div>
 
       {/* Captions Section */}
-      <section className={`space-y-2.5 ${subPane === 'captions' ? 'block' : 'hidden md:block'}`}>
+      <section className={`space-y-2.5 ${subPane === 'captions' ? 'block' : 'hidden'}`}>
         <div className="flex items-center justify-between">
           <h2 className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Subtitles &amp; Captions
@@ -435,11 +480,7 @@ export const CaptionsAudioPanel: React.FC = () => {
       </section>
 
       {/* Audio Mixer Section */}
-      <section
-        className={`md:pt-3 md:border-t md:border-zinc-200 md:dark:border-zinc-800/80 space-y-3 ${
-          subPane === 'audio' ? 'block' : 'hidden md:block'
-        }`}
-      >
+      <section className={`space-y-3 ${subPane === 'audio' ? 'block' : 'hidden'}`}>
         <div className="flex items-center justify-between">
           <h2 className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">Voice &amp; Music</h2>
           <span className="text-[11px] font-mono-tabular text-zinc-500">Auto-balance</span>
@@ -673,6 +714,81 @@ export const CaptionsAudioPanel: React.FC = () => {
             </div>
           )}
         </div>
+      </section>
+
+      {/* Overlays & Stickers Section */}
+      <section className={`space-y-3 ${subPane === 'overlays' ? 'block' : 'hidden'}`}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Badges, Watermarks &amp; Lower-Thirds
+            </h2>
+            <p className="text-[11px] text-zinc-500">
+              Automatically placed in calm white-space areas so subjects stay uncovered.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addSmartOverlay}
+            className="min-h-[36px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Overlay</span>
+          </button>
+        </div>
+
+        {project.overlays.length === 0 ? (
+          <div className="py-8 text-center rounded-xl bg-zinc-100/70 dark:bg-zinc-900/50 space-y-2">
+            <Layers className="w-6 h-6 text-blue-500 mx-auto" />
+            <p className="text-xs text-zinc-500">No overlays yet. Tap Add Overlay to place one cleanly.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+            {project.overlays.map((ov) => (
+              <div key={ov.id} className="py-2.5 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedOverlayId(ov.id);
+                    setActiveModal('overlay');
+                  }}
+                  className="flex-1 min-w-0 text-left"
+                >
+                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                    {ov.text || 'Badge'}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 font-mono-tabular">
+                    {ov.kind} · x:{Math.round(ov.x * 100)}% y:{Math.round(ov.y * 100)}% · {ov.start}s–{ov.end >= 900 ? 'end' : `${ov.end}s`}
+                  </div>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedOverlayId(ov.id);
+                      setActiveModal('overlay');
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-xs font-medium"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProject((d) => {
+                        d.overlays = d.overlays.filter((x) => x.id !== ov.id);
+                      })
+                    }
+                    aria-label={`Delete overlay ${ov.text}`}
+                    className="w-8 h-8 rounded-lg text-zinc-400 hover:text-red-500 flex items-center justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

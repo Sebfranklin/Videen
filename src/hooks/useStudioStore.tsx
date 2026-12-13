@@ -10,14 +10,18 @@ import React, {
 import {
   AiChatEntry,
   AiReference,
+  AppScreen,
   AspectRatio,
   AssetMeta,
   ByokConfig,
   CustomFxDef,
+  EditorPanel,
   FocusSpan,
+  PickerMode,
   Project,
   ProjectSnapshot,
   SavedBlock,
+  SavedProjectRecord,
   SkillDoc,
   TimelineSpan,
   Track,
@@ -32,6 +36,7 @@ import {
   callServerAI,
   fetchProviderModels,
   formatTC,
+  normBaseUrl,
   parsePastedSnippet,
   sanitizeProject,
   scanAssetSceneNote,
@@ -49,7 +54,6 @@ import { idbAllAssets, idbDelAsset, idbPutAsset } from '../engine/idb';
 import {
   ANIM_PRESETS,
   RATIOS,
-  STARTER_TEMPLATES,
   computeTimeline,
   defAnim,
   drawSceneFrame,
@@ -60,6 +64,7 @@ import { DEFAULT_VAULT, checkUnsafeFxCode, disabledCustomFx } from '../engine/sa
 
 const LS = {
   P: 'royalcut_project_v2',
+  PROJECTS: 'royalcut_projects_v1',
   V: 'royalcut_vault_v2',
   K: 'royalcut_byok_v2',
   B: 'royalcut_blocks_v2',
@@ -70,12 +75,10 @@ const LS = {
   SKILLS: 'royalcut_skills_v1',
 };
 
-export type ActiveTab = 'clips' | 'text' | 'ai' | 'export';
 export type InspectorTab = 'basics' | 'color' | 'motion' | 'fx';
 export type AiSubTab = 'chat' | 'skills' | 'provider';
 export type ModalKind =
   | null
-  | 'templates'
   | 'pool'
   | 'overlay'
   | 'pasteAi'
@@ -102,8 +105,34 @@ export interface GuideTip {
   targetEl?: HTMLElement | null;
 }
 
+type NavLayerKind = 'screen' | 'panel' | 'inspector' | 'focus' | 'chatFull' | 'modal';
+
+interface NavSnapshot {
+  rcNav: true;
+  idx: number;
+  layer: NavLayerKind;
+  screen: AppScreen;
+  pickerMode: PickerMode;
+  projectId: string | null;
+  editorPanel: EditorPanel;
+  selectedTrackId: string | null;
+  inspectorOpen: boolean;
+  focusMode: boolean;
+  chatFullScreen: boolean;
+  activeModal: ModalKind;
+}
+
 interface StudioContextValue {
   project: Project;
+  savedProjects: SavedProjectRecord[];
+  activeProjectId: string | null;
+  screen: AppScreen;
+  pickerMode: PickerMode;
+  editorPanel: EditorPanel;
+  chatFullScreen: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+
   fxVault: Record<string, CustomFxDef>;
   assets: AssetMeta[];
   assetMetaMap: Map<string, AssetMeta>;
@@ -118,7 +147,6 @@ interface StudioContextValue {
   showSafeZone: boolean;
   dragYMode: boolean;
   theme: 'dark' | 'light';
-  activeTab: ActiveTab;
   selectedTrackId: string | null;
   selectedTransitionId: string | null;
   inspectorOpen: boolean;
@@ -150,7 +178,13 @@ interface StudioContextValue {
   guideTip: GuideTip | null;
 
   notify: (text: string, err?: boolean) => void;
-  setActiveTab: (tab: ActiveTab) => void;
+  goBack: () => void;
+  goForward: () => void;
+  openProjectsHub: () => void;
+  openPicker: (mode: PickerMode) => void;
+  openProjectById: (id: string) => void;
+  openEditorPanel: (panel: EditorPanel) => void;
+  setChatFullScreen: (v: boolean) => void;
   setActiveModal: (modal: ModalKind) => void;
   setTheme: (theme: 'dark' | 'light') => void;
   toggleTheme: () => void;
@@ -170,6 +204,16 @@ interface StudioContextValue {
   setEditingCustomFxId: (id: string | null) => void;
   setExportOptions: React.Dispatch<React.SetStateAction<ExportOptions>>;
 
+  createProjectFromAssets: (
+    selected: AssetMeta[],
+    opts?: { title?: string; replaceHistory?: boolean }
+  ) => string;
+  createBlankProjectAndEdit: (opts?: { replaceHistory?: boolean }) => string;
+  appendAssetsToActiveProject: (selected: AssetMeta[], closePickerViaBack?: boolean) => void;
+  renameProjectById: (id: string, title: string) => void;
+  duplicateProjectById: (id: string) => void;
+  deleteProjectById: (id: string) => void;
+
   updateProject: (updater: (draft: Project) => void, recordUndo?: boolean) => void;
   replaceProject: (next: Project, recordUndo?: boolean) => void;
   saveUndoCheckpoint: () => void;
@@ -179,7 +223,8 @@ interface StudioContextValue {
   togglePlay: (force?: boolean) => void;
   renderFrameNow: (t?: number) => Promise<void>;
 
-  handleUploadedFiles: (files: FileList | File[]) => Promise<void>;
+  importFilesToLibrary: (files: FileList | File[]) => Promise<AssetMeta[]>;
+  handleUploadedFiles: (files: FileList | File[]) => Promise<AssetMeta[]>;
   pickAudioSlot: (slot: 'voice' | 'bgm', file: File) => Promise<void>;
   addBlankCard: () => void;
   splitAtPlayhead: () => void;
@@ -188,7 +233,6 @@ interface StudioContextValue {
   moveTrack: (index: number, delta: number) => void;
   useAssetFromPool: (asset: AssetMeta) => void;
   purgeUnusedMedia: () => Promise<void>;
-  loadTemplate: (tplId: string) => void;
 
   scanAllMedia: (silent?: boolean) => Promise<void>;
   autoPlaceCaptionsY: () => Promise<void>;
@@ -230,6 +274,98 @@ interface StudioContextValue {
 
 const StudioContext = createContext<StudioContextValue | null>(null);
 
+function isLegacyStarterTemplate(p: Project | null | undefined): boolean {
+  if (!p?.tracks || p.tracks.length !== 3) return false;
+  return (
+    p.tracks[0]?.id === 't1' &&
+    p.tracks[0]?.label === 'Hook' &&
+    p.tracks[1]?.id === 't2' &&
+    p.tracks[1]?.label === 'Build' &&
+    p.tracks[2]?.id === 't3' &&
+    p.tracks[2]?.label === 'Ship'
+  );
+}
+
+function summarizeProjectRecord(
+  id: string,
+  proj: Project,
+  assetMap: Map<string, AssetMeta>,
+  existing?: SavedProjectRecord,
+  updatedAt = Date.now()
+): SavedProjectRecord {
+  const { total } = computeTimeline(proj);
+  let thumbUrl = existing?.thumbUrl || '';
+  for (const tr of proj.tracks) {
+    if (tr.asset) {
+      const m = assetMap.get(tr.asset);
+      if (m?.thumbUrl) {
+        thumbUrl = m.thumbUrl;
+        break;
+      }
+    }
+  }
+  return {
+    id,
+    title: proj.meta.title || 'Untitled Project',
+    updatedAt,
+    createdAt: existing?.createdAt || updatedAt,
+    duration: proj.tracks.length ? Number(total.toFixed(2)) : 0,
+    clipCount: proj.tracks.length,
+    ratio: proj.meta.ratio || '9:16',
+    thumbUrl: thumbUrl || undefined,
+    project: proj,
+  };
+}
+
+function inferRatioFromAssets(list: AssetMeta[]): AspectRatio {
+  const visual = list.find((a) => a.type === 'video' || a.type === 'image');
+  if (!visual || !visual.width || !visual.height) return '9:16';
+  const r = visual.width / visual.height;
+  if (r > 1.25) return '16:9';
+  if (r < 0.85) return '9:16';
+  return '1:1';
+}
+
+function buildTrackFromAsset(asset: AssetMeta, hasPrev: boolean, fillScreen = true): Track | null {
+  const lbl = asset.name.replace(/\.[^.]+$/, '');
+  if (asset.type === 'video') {
+    return {
+      id: 't_' + Math.random().toString(36).slice(2, 7),
+      type: 'video',
+      asset: asset.id,
+      label: lbl,
+      in: 0,
+      out: Number(Math.min(asset.duration || 4, 10).toFixed(2)),
+      speed: 1,
+      vol: asset.hasAudio ? 1 : 0,
+      fit: fillScreen ? 'cover' : 'contain',
+      look: 'none',
+      brightness: 0,
+      contrast: 0,
+      anim: defAnim('linear', 1),
+      transition: { type: 'cut', sec: 0 },
+      fx: [],
+    };
+  }
+  if (asset.type === 'image') {
+    return {
+      id: 't_' + Math.random().toString(36).slice(2, 7),
+      type: 'image',
+      asset: asset.id,
+      label: lbl,
+      duration: 2.8,
+      fit: fillScreen ? 'cover' : 'contain',
+      look: 'none',
+      brightness: 0,
+      contrast: 0,
+      anim: defAnim(),
+      transition: { type: hasPrev ? 'fade' : 'cut', sec: hasPrev ? 0.25 : 0 },
+      fx: [],
+    };
+  }
+  return null;
+}
+
 async function makePreviewBitmap(blob: Blob, maxE = 720): Promise<ImageBitmap> {
   const full = await createImageBitmap(blob);
   const sc = Math.min(1, maxE / Math.max(full.width, full.height));
@@ -244,11 +380,11 @@ async function makePreviewBitmap(blob: Blob, maxE = 720): Promise<ImageBitmap> {
 
 function makeThumbDataUrl(src: CanvasImageSource, sw: number, sh: number): string {
   const c = document.createElement('canvas');
-  c.width = 112;
-  c.height = 112;
-  const s = Math.max(112 / Math.max(1, sw), 112 / Math.max(1, sh));
-  c.getContext('2d')!.drawImage(src, (112 - sw * s) / 2, (112 - sh * s) / 2, sw * s, sh * s);
-  return c.toDataURL('image/jpeg', 0.75);
+  c.width = 160;
+  c.height = 160;
+  const s = Math.max(160 / Math.max(1, sw), 160 / Math.max(1, sh));
+  c.getContext('2d')!.drawImage(src, (160 - sw * s) / 2, (160 - sh * s) / 2, sw * s, sh * s);
+  return c.toDataURL('image/jpeg', 0.78);
 }
 
 async function extractVideoMeta(file: File): Promise<{
@@ -298,6 +434,13 @@ async function extractVideoMeta(file: File): Promise<{
   return { vw, vh, dur, thumbUrl, url, audioBuf };
 }
 
+function navHashFor(snap: Pick<NavSnapshot, 'screen' | 'projectId' | 'editorPanel'>): string {
+  if (snap.screen === 'projects') return '#projects';
+  if (snap.screen === 'picker') return '#add';
+  const pid = snap.projectId || 'draft';
+  return snap.editorPanel === 'timeline' ? `#edit/${pid}` : `#edit/${pid}/${snap.editorPanel}`;
+}
+
 export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [fxVault, setFxVault] = useState<Record<string, CustomFxDef>>(() => {
     try {
@@ -308,13 +451,61 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   });
 
-  const [project, setProject] = useState<Project>(() => {
+  const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>(() => {
     try {
-      const r = localStorage.getItem(LS.P);
-      if (r) return Object.assign(emptyProject(), JSON.parse(r));
+      const raw = localStorage.getItem(LS.PROJECTS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((item) => item && item.id && item.project)
+            .map((item) => ({
+              ...item,
+              project: Object.assign(emptyProject(), item.project),
+            }))
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        }
+      }
+      // Migrate legacy user-edited project ONLY if it is non-empty and not an untouched starter template
+      const legacyRaw = localStorage.getItem(LS.P);
+      if (legacyRaw) {
+        const legacy = Object.assign(emptyProject(), JSON.parse(legacyRaw));
+        if (legacy.tracks?.length > 0 && !isLegacyStarterTemplate(legacy)) {
+          const id = 'proj_' + Date.now().toString(36);
+          const now = Date.now();
+          const { total } = computeTimeline(legacy);
+          return [
+            {
+              id,
+              title: legacy.meta?.title || 'Recovered Project',
+              updatedAt: now,
+              createdAt: now,
+              duration: Number(total.toFixed(2)),
+              clipCount: legacy.tracks.length,
+              ratio: legacy.meta?.ratio || '9:16',
+              project: legacy,
+            },
+          ];
+        }
+      }
     } catch {}
-    return STARTER_TEMPLATES[0].build(DEFAULT_VAULT);
+    return [];
   });
+  const savedProjectsRef = useRef(savedProjects);
+  savedProjectsRef.current = savedProjects;
+
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const activeProjectIdRef = useRef<string | null>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+
+  const [project, setProject] = useState<Project>(() => emptyProject());
+  const projectRef = useRef(project);
+  projectRef.current = project;
+
+  const [screen, setScreen] = useState<AppScreen>('projects');
+  const [pickerMode, setPickerMode] = useState<PickerMode>('new');
+  const [editorPanel, setEditorPanel] = useState<EditorPanel>('timeline');
+  const [chatFullScreen, setChatFullScreenState] = useState(false);
 
   const [assets, setAssets] = useState<AssetMeta[]>([]);
   const assetMetaMapRef = useRef<Map<string, AssetMeta>>(new Map());
@@ -350,21 +541,40 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return 'dark';
   });
 
-  const [focusMode, setFocusMode] = useState(false);
+  const [focusMode, setFocusModeState] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [dragYMode, setDragYMode] = useState(false);
   const [guideMode, setGuideMode] = useState(false);
   const [guideTip, setGuideTip] = useState<GuideTip | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('clips');
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpenState] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('basics');
   const [aiSubTab, setAiSubTab] = useState<AiSubTab>('chat');
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [editingCustomFxId, setEditingCustomFxId] = useState<string | null>(null);
-  const [activeModal, setActiveModal] = useState<ModalKind>(null);
+  const [activeModal, setActiveModalState] = useState<ModalKind>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // History navigation state
+  const [navIdx, setNavIdx] = useState(0);
+  const [navMax, setNavMax] = useState(0);
+  const navIdxRef = useRef(0);
+  const navMaxRef = useRef(0);
+  const navSnapRef = useRef<NavSnapshot>({
+    rcNav: true,
+    idx: 0,
+    layer: 'screen',
+    screen: 'projects',
+    pickerMode: 'new',
+    projectId: null,
+    editorPanel: 'timeline',
+    selectedTrackId: null,
+    inspectorOpen: false,
+    focusMode: false,
+    chatFullScreen: false,
+    activeModal: null,
+  });
 
   const [skills, setSkills] = useState<SkillDoc[]>(() => {
     try {
@@ -451,8 +661,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const renderFrameNowRef = useRef<(t?: number) => void>(() => {});
   const rafIdRef = useRef<number | null>(null);
   const playAnchorRef = useRef(0);
-  const projectRef = useRef(project);
-  projectRef.current = project;
   const fxVaultRef = useRef(fxVault);
   fxVaultRef.current = fxVault;
 
@@ -503,12 +711,51 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  // Save project to localStorage
+  // Persist savedProjects to localStorage
+  const writeSavedProjectsLS = useCallback((list: SavedProjectRecord[]) => {
+    try {
+      localStorage.setItem(LS.PROJECTS, JSON.stringify(list));
+    } catch {}
+  }, []);
+
+  const flushActiveProject = useCallback(
+    (projOverride?: Project, idOverride?: string | null) => {
+      const pid = idOverride ?? activeProjectIdRef.current;
+      if (!pid) return;
+      const curProj = projOverride ?? projectRef.current;
+      setSavedProjects((prev) => {
+        const existing = prev.find((r) => r.id === pid);
+        const updated = summarizeProjectRecord(pid, curProj, assetMetaMapRef.current, existing, Date.now());
+        const next = [updated, ...prev.filter((r) => r.id !== pid)].sort((a, b) => b.updatedAt - a.updatedAt);
+        savedProjectsRef.current = next;
+        writeSavedProjectsLS(next);
+        return next;
+      });
+    },
+    [writeSavedProjectsLS]
+  );
+
+  // Save active project continuously when inside editor
   useEffect(() => {
+    if (!activeProjectId) return;
     try {
       localStorage.setItem(LS.P, JSON.stringify(project));
     } catch {}
-  }, [project]);
+    setSavedProjects((prev) => {
+      const existing = prev.find((r) => r.id === activeProjectId);
+      const updated = summarizeProjectRecord(
+        activeProjectId,
+        project,
+        assetMetaMapRef.current,
+        existing,
+        existing ? Date.now() : Date.now()
+      );
+      const next = [updated, ...prev.filter((r) => r.id !== activeProjectId)].sort((a, b) => b.updatedAt - a.updatedAt);
+      savedProjectsRef.current = next;
+      writeSavedProjectsLS(next);
+      return next;
+    });
+  }, [activeProjectId, project, writeSavedProjectsLS]);
 
   useEffect(() => {
     try {
@@ -553,7 +800,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
         setAssets(list);
-        setProject((prev) => sanitizeProject(prev, assetMetaMapRef.current).project);
+        if (activeProjectIdRef.current) {
+          setProject((prev) => sanitizeProject(prev, assetMetaMapRef.current).project);
+        }
         requestAnimationFrame(() => {
           if (active && !playingRef.current) renderFrameNowRef.current(playheadRef.current);
         });
@@ -564,7 +813,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, []);
 
-  // Re-render once custom web fonts finish loading so text overlays & captions use exact metrics
+  // Re-render once custom web fonts finish loading
   useEffect(() => {
     let active = true;
     document.fonts?.ready
@@ -725,8 +974,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   renderFrameNowRef.current = renderFrameNow;
 
-  // Re-render whenever project, assets, safe zone, or dragY changes while paused
   useEffect(() => {
+    if (screen !== 'editor') return;
     if (!playingRef.current) {
       renderFrameNow(playheadRef.current);
       const t = window.setTimeout(() => {
@@ -734,7 +983,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }, 140);
       return () => window.clearTimeout(t);
     }
-  }, [project, assets, showSafeZone, dragYMode, renderFrameNow]);
+  }, [project, assets, showSafeZone, dragYMode, screen, renderFrameNow]);
 
   const togglePlay = useCallback(
     (force?: boolean) => {
@@ -815,13 +1064,437 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
   }, []);
 
-  const openClipInspector = useCallback((id: string, tab: InspectorTab = 'basics') => {
-    setSelectedTransitionId(null);
-    setSelectedTrackId(id);
-    setInspectorTab(tab);
-    setInspectorOpen(true);
+  // ---------- History-Backed Mobile & Desktop Back / Forward Navigation ----------
+  const applyNavSnapshot = useCallback(
+    (snap: NavSnapshot) => {
+      // Stop playback on major view changes
+      if (playingRef.current && snap.screen !== navSnapRef.current.screen) {
+        togglePlay(false);
+      }
+
+      // If switching away from an active project to projects or another project, flush first
+      if (activeProjectIdRef.current && snap.projectId !== activeProjectIdRef.current) {
+        flushActiveProject();
+      }
+
+      if (snap.projectId && snap.projectId !== activeProjectIdRef.current) {
+        const rec = savedProjectsRef.current.find((r) => r.id === snap.projectId);
+        if (rec) {
+          const sanitized = sanitizeProject(rec.project, assetMetaMapRef.current).project;
+          activeProjectIdRef.current = rec.id;
+          setActiveProjectId(rec.id);
+          projectRef.current = sanitized;
+          setProject(sanitized);
+          undoStackRef.current = [];
+          redoStackRef.current = [];
+          setUndoStack([]);
+          setRedoStack([]);
+          playheadRef.current = 0;
+          setPlayhead(0);
+        } else {
+          // Project was deleted; fallback safely to Projects hub
+          activeProjectIdRef.current = null;
+          setActiveProjectId(null);
+          setScreen('projects');
+          return;
+        }
+      } else if (!snap.projectId && snap.screen === 'projects') {
+        activeProjectIdRef.current = null;
+        setActiveProjectId(null);
+      }
+
+      navSnapRef.current = snap;
+      navIdxRef.current = snap.idx;
+      setNavIdx(snap.idx);
+      setScreen(snap.screen);
+      setPickerMode(snap.pickerMode);
+      setEditorPanel(snap.editorPanel);
+      setSelectedTrackId(snap.selectedTrackId);
+      setInspectorOpenState(snap.inspectorOpen);
+      setFocusModeState(snap.focusMode);
+      setChatFullScreenState(snap.chatFullScreen);
+      setActiveModalState(snap.activeModal);
+    },
+    [flushActiveProject, togglePlay]
+  );
+
+  const commitNav = useCallback(
+    (patch: Partial<NavSnapshot>, opts: { replace?: boolean } = {}) => {
+      const prev = navSnapRef.current;
+      const nextIdx = opts.replace ? prev.idx : prev.idx + 1;
+      const nextSnap: NavSnapshot = {
+        ...prev,
+        ...patch,
+        rcNav: true,
+        idx: nextIdx,
+      };
+      const hash = navHashFor(nextSnap);
+
+      // Flush current project if leaving editor
+      if (activeProjectIdRef.current && nextSnap.projectId !== activeProjectIdRef.current) {
+        flushActiveProject();
+      }
+
+      navSnapRef.current = nextSnap;
+      navIdxRef.current = nextIdx;
+      setNavIdx(nextIdx);
+      if (opts.replace) {
+        if (nextIdx > navMaxRef.current) {
+          navMaxRef.current = nextIdx;
+          setNavMax(nextIdx);
+        }
+      } else {
+        navMaxRef.current = nextIdx;
+        setNavMax(nextIdx);
+      }
+
+      setScreen(nextSnap.screen);
+      setPickerMode(nextSnap.pickerMode);
+      setEditorPanel(nextSnap.editorPanel);
+      setSelectedTrackId(nextSnap.selectedTrackId);
+      setInspectorOpenState(nextSnap.inspectorOpen);
+      setFocusModeState(nextSnap.focusMode);
+      setChatFullScreenState(nextSnap.chatFullScreen);
+      setActiveModalState(nextSnap.activeModal);
+
+      try {
+        if (opts.replace) window.history.replaceState(nextSnap, '', hash);
+        else window.history.pushState(nextSnap, '', hash);
+      } catch {}
+    },
+    [flushActiveProject]
+  );
+
+  // Initialize first history entry & listen to hardware Back / Forward (popstate + nav keys)
+  useEffect(() => {
+    const initial: NavSnapshot = {
+      rcNav: true,
+      idx: 0,
+      layer: 'screen',
+      screen: 'projects',
+      pickerMode: 'new',
+      projectId: null,
+      editorPanel: 'timeline',
+      selectedTrackId: null,
+      inspectorOpen: false,
+      focusMode: false,
+      chatFullScreen: false,
+      activeModal: null,
+    };
+    navSnapRef.current = initial;
+    navIdxRef.current = 0;
+    navMaxRef.current = 0;
+    try {
+      window.history.replaceState(initial, '', '#projects');
+    } catch {}
+
+    const onPopState = (ev: PopStateEvent) => {
+      const st = ev.state as NavSnapshot | null;
+      if (st && st.rcNav) {
+        if (st.idx > navMaxRef.current) {
+          navMaxRef.current = st.idx;
+          setNavMax(st.idx);
+        }
+        applyNavSnapshot(st);
+      }
+    };
+
+    const onNavMouse = (e: MouseEvent) => {
+      if (e.button === 3 && navIdxRef.current > 0) {
+        e.preventDefault();
+        window.history.back();
+      } else if (e.button === 4 && navIdxRef.current < navMaxRef.current) {
+        e.preventDefault();
+        window.history.forward();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('mouseup', onNavMouse);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('mouseup', onNavMouse);
+    };
+  }, [applyNavSnapshot]);
+
+  const goBack = useCallback(() => {
+    if (navIdxRef.current > 0) {
+      window.history.back();
+    } else if (navSnapRef.current.screen !== 'projects') {
+      commitNav({
+        layer: 'screen',
+        screen: 'projects',
+        projectId: null,
+        selectedTrackId: null,
+        inspectorOpen: false,
+        focusMode: false,
+        chatFullScreen: false,
+        activeModal: null,
+      });
+    }
+  }, [commitNav]);
+
+  const goForward = useCallback(() => {
+    if (navIdxRef.current < navMaxRef.current) {
+      window.history.forward();
+    }
   }, []);
 
+  const openProjectsHub = useCallback(() => {
+    if (playingRef.current) togglePlay(false);
+    flushActiveProject();
+    if (navSnapRef.current.screen === 'projects') return;
+    commitNav({
+      layer: 'screen',
+      screen: 'projects',
+      projectId: null,
+      editorPanel: 'timeline',
+      selectedTrackId: null,
+      inspectorOpen: false,
+      focusMode: false,
+      chatFullScreen: false,
+      activeModal: null,
+    });
+  }, [commitNav, flushActiveProject, togglePlay]);
+
+  const openPicker = useCallback(
+    (mode: PickerMode) => {
+      if (playingRef.current) togglePlay(false);
+      commitNav({
+        layer: 'screen',
+        screen: 'picker',
+        pickerMode: mode,
+        projectId: mode === 'append' ? activeProjectIdRef.current : null,
+        inspectorOpen: false,
+        focusMode: false,
+        chatFullScreen: false,
+        activeModal: null,
+      });
+    },
+    [commitNav, togglePlay]
+  );
+
+  const openEditorPanel = useCallback(
+    (panel: EditorPanel) => {
+      const cur = navSnapRef.current;
+      if (cur.screen === 'editor' && cur.editorPanel === panel && !cur.inspectorOpen && !cur.activeModal) return;
+      commitNav(
+        {
+          layer: panel === 'timeline' ? 'screen' : 'panel',
+          screen: 'editor',
+          editorPanel: panel,
+          inspectorOpen: false,
+          focusMode: false,
+          chatFullScreen: false,
+          activeModal: null,
+        },
+        { replace: cur.screen === 'editor' && cur.editorPanel !== 'timeline' && panel !== 'timeline' }
+      );
+    },
+    [commitNav]
+  );
+
+  const setActiveModal = useCallback(
+    (modal: ModalKind) => {
+      const cur = navSnapRef.current;
+      if (modal === cur.activeModal) return;
+      if (modal === null) {
+        if (cur.layer === 'modal' && navIdxRef.current > 0) {
+          setActiveModalState(null);
+          window.history.back();
+        } else {
+          commitNav({ activeModal: null }, { replace: true });
+        }
+        return;
+      }
+      commitNav({ layer: 'modal', activeModal: modal });
+    },
+    [commitNav]
+  );
+
+  const setFocusMode = useCallback(
+    (v: boolean) => {
+      const cur = navSnapRef.current;
+      if (v === cur.focusMode) return;
+      if (!v) {
+        if (cur.layer === 'focus' && navIdxRef.current > 0) {
+          setFocusModeState(false);
+          window.history.back();
+        } else {
+          commitNav({ focusMode: false }, { replace: true });
+        }
+        return;
+      }
+      commitNav({ layer: 'focus', focusMode: true });
+    },
+    [commitNav]
+  );
+
+  const setChatFullScreen = useCallback(
+    (v: boolean) => {
+      const cur = navSnapRef.current;
+      if (v === cur.chatFullScreen) return;
+      if (!v) {
+        if (cur.layer === 'chatFull' && navIdxRef.current > 0) {
+          setChatFullScreenState(false);
+          window.history.back();
+        } else {
+          commitNav({ chatFullScreen: false }, { replace: true });
+        }
+        return;
+      }
+      commitNav({ layer: 'chatFull', chatFullScreen: true });
+    },
+    [commitNav]
+  );
+
+  const setInspectorOpen = useCallback(
+    (v: boolean) => {
+      const cur = navSnapRef.current;
+      if (v === cur.inspectorOpen) return;
+      if (!v) {
+        if (cur.layer === 'inspector' && navIdxRef.current > 0) {
+          setInspectorOpenState(false);
+          window.history.back();
+        } else {
+          commitNav({ inspectorOpen: false }, { replace: true });
+        }
+        return;
+      }
+      commitNav({ layer: 'inspector', inspectorOpen: true });
+    },
+    [commitNav]
+  );
+
+  const openClipInspector = useCallback(
+    (id: string, tab: InspectorTab = 'basics') => {
+      setSelectedTransitionId(null);
+      setSelectedTrackId(id);
+      setInspectorTab(tab);
+      const cur = navSnapRef.current;
+      if (!cur.inspectorOpen) {
+        commitNav({ layer: 'inspector', selectedTrackId: id, inspectorOpen: true });
+      } else {
+        commitNav({ selectedTrackId: id }, { replace: true });
+      }
+    },
+    [commitNav]
+  );
+
+  const openProjectById = useCallback(
+    (id: string) => {
+      const rec = savedProjectsRef.current.find((r) => r.id === id);
+      if (!rec) {
+        notify('Project not found', true);
+        return;
+      }
+      if (playingRef.current) togglePlay(false);
+      flushActiveProject();
+      const next = sanitizeProject(rec.project, assetMetaMapRef.current).project;
+      activeProjectIdRef.current = id;
+      setActiveProjectId(id);
+      projectRef.current = next;
+      setProject(next);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setUndoStack([]);
+      setRedoStack([]);
+      playheadRef.current = 0;
+      setPlayhead(0);
+      setSelectedTransitionId(null);
+      commitNav({
+        layer: 'screen',
+        screen: 'editor',
+        pickerMode: 'new',
+        projectId: id,
+        editorPanel: 'timeline',
+        selectedTrackId: null,
+        inspectorOpen: false,
+        focusMode: false,
+        chatFullScreen: false,
+        activeModal: null,
+      });
+    },
+    [commitNav, flushActiveProject, notify, togglePlay]
+  );
+
+  const createProjectFromAssets = useCallback(
+    (selected: AssetMeta[], opts?: { title?: string; replaceHistory?: boolean }): string => {
+      if (playingRef.current) togglePlay(false);
+      flushActiveProject();
+      const id = 'proj_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+      const next = emptyProject();
+      const firstVisual = selected.find((a) => a.type === 'video' || a.type === 'image');
+      const fallbackTitle = firstVisual
+        ? firstVisual.name.replace(/\.[^.]+$/, '').slice(0, 36)
+        : new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      next.meta.title = opts?.title?.trim() || fallbackTitle || 'Untitled Project';
+      next.meta.ratio = inferRatioFromAssets(selected);
+
+      for (const a of selected) {
+        if (a.type === 'audio') {
+          if (!next.audio.voice) next.audio.voice = { asset: a.id, vol: 1, offset: 0, fade: 0.08 };
+          else next.audio.bgm = { asset: a.id, vol: 0.2, duck: true, loop: true };
+        } else {
+          const tr = buildTrackFromAsset(a, next.tracks.length > 0, true);
+          if (tr) next.tracks.push(tr);
+        }
+      }
+
+      const sanitized = sanitizeProject(next, assetMetaMapRef.current).project;
+      const now = Date.now();
+      const rec = summarizeProjectRecord(id, sanitized, assetMetaMapRef.current, undefined, now);
+
+      activeProjectIdRef.current = id;
+      setActiveProjectId(id);
+      projectRef.current = sanitized;
+      setProject(sanitized);
+      setSavedProjects((prev) => {
+        const list = [rec, ...prev];
+        savedProjectsRef.current = list;
+        writeSavedProjectsLS(list);
+        return list;
+      });
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setUndoStack([]);
+      setRedoStack([]);
+      playheadRef.current = 0;
+      setPlayhead(0);
+      setSelectedTransitionId(null);
+
+      commitNav(
+        {
+          layer: 'screen',
+          screen: 'editor',
+          pickerMode: 'new',
+          projectId: id,
+          editorPanel: 'timeline',
+          selectedTrackId: sanitized.tracks[0]?.id || null,
+          inspectorOpen: false,
+          focusMode: false,
+          chatFullScreen: false,
+          activeModal: null,
+        },
+        { replace: Boolean(opts?.replaceHistory) }
+      );
+      if (selected.length) notify(`Created project with ${selected.length} item${selected.length > 1 ? 's' : ''}`);
+      return id;
+    },
+    [commitNav, flushActiveProject, notify, togglePlay, writeSavedProjectsLS]
+  );
+
+  const createBlankProjectAndEdit = useCallback(
+    (opts?: { replaceHistory?: boolean }): string => {
+      return createProjectFromAssets([], {
+        title: `Project ${savedProjectsRef.current.length + 1}`,
+        replaceHistory: opts?.replaceHistory,
+      });
+    },
+    [createProjectFromAssets]
+  );
+
+  // Undo & project mutations
   const pushUndoSnapshot = useCallback((prevProj: Project) => {
     const snap = JSON.stringify(prevProj);
     const cur = undoStackRef.current;
@@ -862,6 +1535,95 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setProject(next);
     },
     [pushUndoSnapshot]
+  );
+
+  const appendAssetsToActiveProject = useCallback(
+    (selected: AssetMeta[], closePickerViaBack = true) => {
+      if (!selected.length) return;
+      updateProject((d) => {
+        for (const a of selected) {
+          if (a.type === 'audio') {
+            if (!d.audio.voice) d.audio.voice = { asset: a.id, vol: 1, offset: 0, fade: 0.08 };
+            else d.audio.bgm = { asset: a.id, vol: 0.2, duck: true, loop: true };
+          } else {
+            const tr = buildTrackFromAsset(a, d.tracks.length > 0, d.meta.fill !== false);
+            if (tr) d.tracks.push(tr);
+          }
+        }
+      });
+      flushActiveProject(projectRef.current);
+      notify(`Added ${selected.length} item${selected.length > 1 ? 's' : ''} to timeline`);
+      if (closePickerViaBack) {
+        if (navSnapRef.current.screen === 'picker' && navIdxRef.current > 0) {
+          window.history.back();
+        } else {
+          commitNav({ layer: 'screen', screen: 'editor', editorPanel: 'timeline' }, { replace: true });
+        }
+      }
+    },
+    [commitNav, flushActiveProject, notify, updateProject]
+  );
+
+  const renameProjectById = useCallback(
+    (id: string, title: string) => {
+      const clean = title.trim() || 'Untitled Project';
+      if (activeProjectIdRef.current === id) {
+        updateProject((d) => {
+          d.meta.title = clean;
+        });
+      }
+      setSavedProjects((prev) => {
+        const next = prev.map((r) => {
+          if (r.id !== id) return r;
+          const p = structuredClone(r.project);
+          p.meta.title = clean;
+          return { ...r, title: clean, updatedAt: Date.now(), project: p };
+        });
+        savedProjectsRef.current = next;
+        writeSavedProjectsLS(next);
+        return next;
+      });
+      notify(`Renamed to "${clean}"`);
+    },
+    [notify, updateProject, writeSavedProjectsLS]
+  );
+
+  const duplicateProjectById = useCallback(
+    (id: string) => {
+      const src = savedProjectsRef.current.find((r) => r.id === id);
+      if (!src) return;
+      const copyId = 'proj_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+      const copyProj = structuredClone(src.project);
+      copyProj.meta.title = `${src.title} Copy`;
+      const now = Date.now();
+      const rec = summarizeProjectRecord(copyId, copyProj, assetMetaMapRef.current, undefined, now);
+      setSavedProjects((prev) => {
+        const next = [rec, ...prev];
+        savedProjectsRef.current = next;
+        writeSavedProjectsLS(next);
+        return next;
+      });
+      notify(`Duplicated "${src.title}"`);
+    },
+    [notify, writeSavedProjectsLS]
+  );
+
+  const deleteProjectById = useCallback(
+    (id: string) => {
+      setSavedProjects((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        savedProjectsRef.current = next;
+        writeSavedProjectsLS(next);
+        return next;
+      });
+      if (activeProjectIdRef.current === id) {
+        activeProjectIdRef.current = null;
+        setActiveProjectId(null);
+        setProject(emptyProject());
+      }
+      notify('Deleted project');
+    },
+    [notify, writeSavedProjectsLS]
   );
 
   const undo = useCallback(() => {
@@ -921,15 +1683,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   useEffect(() => {
     const onVis = () => {
-      if (document.hidden) {
-        try {
-          localStorage.setItem(LS.P, JSON.stringify(projectRef.current));
-        } catch {}
+      if (document.hidden && activeProjectIdRef.current) {
+        flushActiveProject();
       }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, []);
+  }, [flushActiveProject]);
 
   const scanAllMedia = useCallback(
     async (silent = false) => {
@@ -958,33 +1718,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [notify, updateProject]
   );
 
-  // Automatic silent white-space & text spatial scan when assets or track list change
+  // Automatic silent white-space & text spatial scan
   useEffect(() => {
-    if (!assets.length) return;
+    if (!assets.length || screen !== 'editor') return;
     const missing = project.tracks.some((t) => t.asset && assetMetaMapRef.current.has(t.asset) && !project.notes?.[t.asset]?.whiteSpace);
     if (!missing) return;
     const timer = window.setTimeout(() => {
       scanAllMedia(true);
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [assets, project.tracks, project.notes, scanAllMedia]);
+  }, [assets, project.tracks, project.notes, scanAllMedia, screen]);
 
-  const handleUploadedFiles = useCallback(
-    async (fileList: FileList | File[]) => {
+  const importFilesToLibrary = useCallback(
+    async (fileList: FileList | File[]): Promise<AssetMeta[]> => {
       const files = Array.from(fileList || []);
-      if (!files.length) return;
+      if (!files.length) return [];
       navigator.storage?.persist?.().catch(() => {});
-      const addedTracks: Track[] = [];
-      let addedCount = 0;
-      let nextVoice = projectRef.current.audio.voice;
-      let nextBgm = projectRef.current.audio.bgm;
       const newAssets: AssetMeta[] = [];
 
       for (const f of files) {
         const uid = 'a_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
         const m = f.type || '';
         const ext = (f.name.split('.').pop() || '').toLowerCase();
-        const lbl = f.name.replace(/\.[^.]+$/, '');
 
         if (m.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext)) {
           try {
@@ -1007,22 +1762,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             assetMetaMapRef.current.set(uid, rec);
             previewBitmapCacheRef.current.set(uid, await makePreviewBitmap(f));
             newAssets.push(rec);
-            const hasPrev = projectRef.current.tracks.length + addedTracks.length > 0;
-            addedTracks.push({
-              id: 't_' + uid.slice(-5),
-              type: 'image',
-              asset: uid,
-              label: lbl,
-              duration: 2.8,
-              fit: projectRef.current.meta.fill === false ? 'contain' : 'cover',
-              look: 'none',
-              brightness: 0,
-              contrast: 0,
-              anim: defAnim(),
-              transition: { type: hasPrev ? 'fade' : 'cut', sec: hasPrev ? 0.25 : 0 },
-              fx: [],
-            });
-            addedCount++;
           } catch {
             notify(`Skipped ${f.name}`, true);
           }
@@ -1045,24 +1784,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           videoUrlCacheRef.current.set(uid, inf.url);
           if (inf.audioBuf) audioBufferCacheRef.current.set(uid, inf.audioBuf);
           newAssets.push(rec);
-          addedTracks.push({
-            id: 't_' + uid.slice(-5),
-            type: 'video',
-            asset: uid,
-            label: lbl,
-            in: 0,
-            out: Number(Math.min(inf.dur, 10).toFixed(2)),
-            speed: 1,
-            vol: inf.audioBuf ? 1 : 0,
-            fit: projectRef.current.meta.fill === false ? 'contain' : 'cover',
-            look: 'none',
-            brightness: 0,
-            contrast: 0,
-            anim: defAnim('linear', 1),
-            transition: { type: 'cut', sec: 0 },
-            fx: [],
-          });
-          addedCount++;
         } else if (m.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac'].includes(ext)) {
           try {
             const buf = await getAudioCtx().decodeAudioData(await f.arrayBuffer());
@@ -1082,27 +1803,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             assetMetaMapRef.current.set(uid, rec);
             audioBufferCacheRef.current.set(uid, buf);
             newAssets.push(rec);
-            if (!nextVoice) nextVoice = { asset: uid, vol: 1, offset: 0, fade: 0.08 };
-            else nextBgm = { asset: uid, vol: 0.2, duck: true, loop: true };
-            addedCount++;
           } catch {
             notify(`Cannot decode ${f.name}`, true);
           }
         }
       }
 
-      if (addedCount > 0) {
-        setAssets((prev) => [...prev, ...newAssets]);
-        updateProject((d) => {
-          d.tracks.push(...addedTracks);
-          d.audio.voice = nextVoice;
-          d.audio.bgm = nextBgm;
-        });
-        notify(`Added ${addedCount} file${addedCount > 1 ? 's' : ''}`);
+      if (newAssets.length > 0) {
+        setAssets((prev) => [...newAssets, ...prev]);
+      }
+      return newAssets;
+    },
+    [notify]
+  );
+
+  const handleUploadedFiles = useCallback(
+    async (fileList: FileList | File[]): Promise<AssetMeta[]> => {
+      const imported = await importFilesToLibrary(fileList);
+      if (!imported.length) return [];
+      if (navSnapRef.current.screen === 'projects') {
+        createProjectFromAssets(imported);
+      } else if (navSnapRef.current.screen === 'editor') {
+        appendAssetsToActiveProject(imported, false);
         setTimeout(() => scanAllMedia(true), 50);
       }
+      return imported;
     },
-    [notify, scanAllMedia, updateProject]
+    [appendAssetsToActiveProject, createProjectFromAssets, importFilesToLibrary, scanAllMedia]
   );
 
   const pickAudioSlot = useCallback(
@@ -1125,7 +1852,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await idbPutAsset(rec);
         assetMetaMapRef.current.set(uid, rec);
         audioBufferCacheRef.current.set(uid, buf);
-        setAssets((prev) => [...prev, rec]);
+        setAssets((prev) => [rec, ...prev]);
         updateProject((d) => {
           if (slot === 'voice') d.audio.voice = { asset: uid, vol: 1, offset: 0, fade: 0.08 };
           else d.audio.bgm = { asset: uid, vol: 0.2, duck: true, loop: true };
@@ -1166,9 +1893,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fx: [],
       });
     });
-    setSelectedTrackId(id);
-    setInspectorOpen(true);
-  }, [updateProject]);
+    openClipInspector(id, 'basics');
+  }, [openClipInspector, updateProject]);
 
   const splitAtPlayhead = useCallback(() => {
     const sp = computeTimeline(projectRef.current).spans.find(
@@ -1220,14 +1946,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       setSelectedTrackId((prev) => {
         if (prev === id) {
-          setInspectorOpen(false);
+          if (navSnapRef.current.inspectorOpen) setInspectorOpen(false);
           return null;
         }
         return prev;
       });
       notify('Removed clip');
     },
-    [notify, updateProject]
+    [notify, setInspectorOpen, updateProject]
   );
 
   const moveTrack = useCallback(
@@ -1247,39 +1973,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (a.type === 'audio') {
           if (!d.audio.voice) d.audio.voice = { asset: a.id, vol: 1, offset: 0, fade: 0.08 };
           else d.audio.bgm = { asset: a.id, vol: 0.2, duck: true, loop: true };
-        } else if (a.type === 'video') {
-          d.tracks.push({
-            id: 't_' + Math.random().toString(36).slice(2, 7),
-            type: 'video',
-            asset: a.id,
-            label: a.name,
-            in: 0,
-            out: Number(Math.min(a.duration || 4, 10).toFixed(2)),
-            speed: 1,
-            vol: a.hasAudio ? 1 : 0,
-            fit: 'cover',
-            look: 'none',
-            brightness: 0,
-            contrast: 0,
-            anim: defAnim('linear', 1),
-            transition: { type: 'cut', sec: 0 },
-            fx: [],
-          });
         } else {
-          d.tracks.push({
-            id: 't_' + Math.random().toString(36).slice(2, 7),
-            type: 'image',
-            asset: a.id,
-            label: a.name,
-            duration: 2.8,
-            fit: 'cover',
-            look: 'none',
-            brightness: 0,
-            contrast: 0,
-            anim: defAnim(),
-            transition: { type: 'fade', sec: 0.25 },
-            fx: [],
-          });
+          const tr = buildTrackFromAsset(a, d.tracks.length > 0, d.meta.fill !== false);
+          if (tr) d.tracks.push(tr);
         }
       });
       notify(`Added ${a.name}`);
@@ -1288,9 +1984,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const purgeUnusedMedia = useCallback(async () => {
-    const used = new Set(projectRef.current.tracks.map((t) => t.asset).filter(Boolean));
-    if (projectRef.current.audio.voice?.asset) used.add(projectRef.current.audio.voice.asset);
-    if (projectRef.current.audio.bgm?.asset) used.add(projectRef.current.audio.bgm.asset);
+    const used = new Set<string>();
+    const collect = (p: Project) => {
+      p.tracks.forEach((t) => {
+        if (t.asset) used.add(t.asset);
+      });
+      if (p.audio.voice?.asset) used.add(p.audio.voice.asset);
+      if (p.audio.bgm?.asset) used.add(p.audio.bgm.asset);
+    };
+    collect(projectRef.current);
+    savedProjectsRef.current.forEach((r) => collect(r.project));
+
     let n = 0;
     for (const id of Array.from(assetMetaMapRef.current.keys())) {
       if (!used.has(id)) {
@@ -1310,20 +2014,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAssets(Array.from(assetMetaMapRef.current.values()));
     notify(n ? `Freed ${n} unused file(s)` : 'All uploaded media is in use');
   }, [notify]);
-
-  const loadTemplate = useCallback(
-    (tplId: string) => {
-      const tpl = STARTER_TEMPLATES.find((t) => t.id === tplId);
-      if (!tpl) return;
-      replaceProject(tpl.build(fxVaultRef.current));
-      setSelectedTrackId(null);
-      setInspectorOpen(false);
-      seek(0);
-      setActiveModal(null);
-      notify(`Loaded "${tpl.title}"`);
-    },
-    [notify, replaceProject, seek]
-  );
 
   const autoPlaceCaptionsY = useCallback(async () => {
     await scanAllMedia(true);
@@ -1394,8 +2084,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [notify, updateProject]);
 
   const setByok = useCallback((next: ByokConfig) => {
+    const prevBase = normBaseUrl(byokRef.current.baseUrl);
+    const nextBase = normBaseUrl(next.baseUrl);
     setByokState(next);
     byokRef.current = next;
+    if (prevBase !== nextBase) {
+      setAvailableModels([]);
+      setModelsError(null);
+    }
     try {
       localStorage.setItem(LS.K, JSON.stringify(next));
     } catch {}
@@ -1431,7 +2127,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setChatLog((prev) => {
       const next = updater(prev).slice(-24);
       try {
-        // Omit transient blob videoUrls from localStorage
         const serializable = next.map(({ videoUrl: _v, ...rest }) => rest);
         localStorage.setItem(LS.C, JSON.stringify(serializable));
       } catch {}
@@ -1600,7 +2295,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           )
         );
       } catch {
-        // Fallback to still canvas capture if segment encoding fails
         setTimeout(() => {
           const c = canvasRef.current;
           let poster: string | undefined;
@@ -1621,14 +2315,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const exists = focusSpan.trackId && projectRef.current.tracks.some((t) => t.id === focusSpan.trackId);
       seek(focusSpan.start + 0.02);
       if (exists && focusSpan.trackId) {
-        setSelectedTrackId(focusSpan.trackId);
-        setInspectorOpen(true);
-        setActiveTab('clips');
+        openClipInspector(focusSpan.trackId, 'basics');
       } else {
-        setActiveTab('clips');
+        openEditorPanel('timeline');
       }
     },
-    [seek]
+    [openClipInspector, openEditorPanel, seek]
   );
 
   const applyAiJsonText = useCallback(
@@ -1834,7 +2526,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notify('Snapshot data invalid', true);
       }
     },
-    [notify, replaceProject, seek]
+    [notify, replaceProject, seek, setInspectorOpen]
   );
 
   const startExport = useCallback(async () => {
@@ -1878,7 +2570,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setExporting(false);
       setExportProgress(null);
     }
-  }, [exportOptions, exportResult, exporting, notify, togglePlay]);
+  }, [exportOptions, exportResult, exporting, notify, setActiveModal, togglePlay]);
 
   const cancelExport = useCallback(() => {
     exportCancelledRef.current = true;
@@ -1922,12 +2614,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [notify]);
 
-  // Global keyboard shortcuts
+  // Global keyboard & hardware Back/Forward nav-key shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'BrowserBack' || e.key === 'GoBack' || (e.altKey && e.key === 'ArrowLeft')) {
+        e.preventDefault();
+        goBack();
+        return;
+      }
+      if (e.key === 'BrowserForward' || e.key === 'GoForward' || (e.altKey && e.key === 'ArrowRight')) {
+        e.preventDefault();
+        goForward();
+        return;
+      }
+      if (screen !== 'editor') return;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setActiveModal((m) => (m === 'palette' ? null : 'palette'));
+        setActiveModal(activeModal === 'palette' ? null : 'palette');
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -1970,17 +2674,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (k === 's' || k === 'S') {
         splitAtPlayhead();
       } else if (k === 'z' || k === 'Z') {
-        setFocusMode((f) => !f);
+        setFocusMode(!focusMode);
       } else if (k === '?') {
         setActiveModal('shortcuts');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, redo, seek, splitAtPlayhead, togglePlay, undo]);
+  }, [activeModal, focusMode, goBack, goForward, redo, screen, seek, setActiveModal, setFocusMode, splitAtPlayhead, togglePlay, undo]);
 
   const value: StudioContextValue = {
     project,
+    savedProjects,
+    activeProjectId,
+    screen,
+    pickerMode,
+    editorPanel,
+    chatFullScreen,
+    canGoBack: navIdx > 0 || screen !== 'projects',
+    canGoForward: navIdx < navMax,
+
     fxVault,
     assets,
     assetMetaMap: assetMetaMapRef.current,
@@ -1995,7 +2708,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showSafeZone,
     dragYMode,
     theme,
-    activeTab,
     selectedTrackId,
     selectedTransitionId,
     inspectorOpen,
@@ -2025,8 +2737,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     canvasRef,
     guideMode,
     guideTip,
+
     notify,
-    setActiveTab,
+    goBack,
+    goForward,
+    openProjectsHub,
+    openPicker,
+    openProjectById,
+    openEditorPanel,
+    setChatFullScreen,
     setActiveModal,
     setTheme,
     toggleTheme,
@@ -2045,6 +2764,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSelectedOverlayId,
     setEditingCustomFxId,
     setExportOptions,
+
+    createProjectFromAssets,
+    createBlankProjectAndEdit,
+    appendAssetsToActiveProject,
+    renameProjectById,
+    duplicateProjectById,
+    deleteProjectById,
+
     updateProject,
     replaceProject,
     saveUndoCheckpoint,
@@ -2053,6 +2780,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     seek,
     togglePlay,
     renderFrameNow,
+
+    importFilesToLibrary,
     handleUploadedFiles,
     pickAudioSlot,
     addBlankCard,
@@ -2062,19 +2791,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     moveTrack,
     useAssetFromPool,
     purgeUnusedMedia,
-    loadTemplate,
+
     scanAllMedia,
     autoPlaceCaptionsY,
     runVisionDescribe,
+
     toggleAiRef,
     removeAiRef,
     clearAiRefs,
     applyPastedSnippetToTrack,
+
     addSkill,
     updateSkill,
     toggleSkill,
     deleteSkill,
     resetDefaultSkills,
+
     setByok,
     fetchModels,
     sendAiPrompt,
@@ -2089,6 +2821,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteReusableBlock,
     restoreSnapshot,
     saveSnapshotNow,
+
     startExport,
     cancelExport,
     exportPng,

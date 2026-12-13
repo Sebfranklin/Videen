@@ -24,6 +24,44 @@ async function startServer() {
     return parsed.toString().replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
   };
 
+  const extractProviderError = (json: Record<string, unknown>, rawText: string, status: number): string => {
+    const errVal = json?.error;
+    if (typeof errVal === 'string' && errVal.trim()) return errVal.trim();
+    if (errVal && typeof errVal === 'object') {
+      const msg = (errVal as { message?: unknown }).message;
+      if (typeof msg === 'string' && msg.trim()) return msg.trim();
+    }
+    if (typeof json?.detail === 'string' && json.detail.trim()) return json.detail.trim();
+    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+    return snippet || `Provider returned HTTP ${status}`;
+  };
+
+  const extractModelIds = (json: unknown): string[] => {
+    const obj = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+    const rawList = Array.isArray(obj?.data)
+      ? obj.data
+      : Array.isArray(obj?.models)
+      ? obj.models
+      : Array.isArray(json)
+      ? (json as unknown[])
+      : [];
+
+    const ids = rawList
+      .map((m) => {
+        if (typeof m === 'string') return m;
+        if (m && typeof m === 'object') {
+          const item = m as { id?: unknown; name?: unknown };
+          if (typeof item.id === 'string') return item.id;
+          if (typeof item.name === 'string') return item.name;
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+    return Array.from(new Set(ids)).sort((a, b) => a.localeCompare(b));
+  };
+
   app.post('/api/provider/models', async (req, res) => {
     try {
       const { baseUrl, apiKey } = (req.body || {}) as {
@@ -31,50 +69,66 @@ async function startServer() {
         apiKey?: string;
       };
       const cleanBase = normalizeOpenAiBase(baseUrl || '');
-      const headers: Record<string, string> = { Accept: 'application/json' };
-      if (apiKey && apiKey.trim()) {
-        headers.Authorization = `Bearer ${apiKey.trim()}`;
-      }
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
-      const upstream = await fetch(`${cleanBase}/models`, { headers, signal: ctrl.signal }).finally(() =>
-        clearTimeout(timer)
-      );
-      const rawText = await upstream.text();
-      let json: Record<string, unknown> = {};
-      try {
-        json = JSON.parse(rawText);
-      } catch {}
+      const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
 
-      if (!upstream.ok) {
-        const errObj = json?.error as { message?: string } | undefined;
-        res.status(upstream.status).json({
-          error: errObj?.message || (typeof json?.message === 'string' ? json.message : '') || `Provider returned ${upstream.status}`,
-        });
+      const attemptFetch = async (targetBase: string, includeAuth: boolean) => {
+        const headers: Record<string, string> = {
+          Accept: 'application/json',
+          'User-Agent': 'RoyalCut-Studio/1.0',
+        };
+        if (includeAuth && trimmedKey) {
+          headers.Authorization = `Bearer ${trimmedKey}`;
+        }
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12000);
+        const upstream = await fetch(`${targetBase}/models`, { headers, signal: ctrl.signal }).finally(() =>
+          clearTimeout(timer)
+        );
+        const rawText = await upstream.text();
+        let json: Record<string, unknown> = {};
+        try {
+          json = JSON.parse(rawText);
+        } catch {}
+        return { upstream, rawText, json };
+      };
+
+      let targetBase = cleanBase;
+      let result = await attemptFetch(targetBase, Boolean(trimmedKey));
+
+      // If caller omitted /v1 (e.g. https://api.deepseek.com), try /v1/models on 404
+      if (result.upstream.status === 404 && !/\/v\d+$/i.test(cleanBase)) {
+        const v1Base = `${cleanBase}/v1`;
+        const v1Res = await attemptFetch(v1Base, Boolean(trimmedKey));
+        if (v1Res.upstream.ok || v1Res.upstream.status !== 404) {
+          targetBase = v1Base;
+          result = v1Res;
+        }
+      }
+
+      // Many OpenAI-compatible gateways (e.g. OpenRouter) return 401/402/403 on /models
+      // for keys with $0 balance even though /models itself is a public catalog without auth.
+      if (!result.upstream.ok && [401, 402, 403].includes(result.upstream.status) && trimmedKey) {
+        const publicRes = await attemptFetch(targetBase, false);
+        if (publicRes.upstream.ok) {
+          const publicModels = extractModelIds(publicRes.json);
+          if (publicModels.length > 0) {
+            res.json({ models: publicModels });
+            return;
+          }
+        }
+      }
+
+      if (!result.upstream.ok) {
+        const detail = extractProviderError(result.json, result.rawText, result.upstream.status);
+        const msg =
+          result.upstream.status === 402
+            ? `402 Payment Required from provider (${detail}). Add credits/check billing or pick/type a model ID manually.`
+            : detail;
+        res.status(result.upstream.status).json({ error: msg });
         return;
       }
 
-      const rawList = Array.isArray(json?.data)
-        ? json.data
-        : Array.isArray(json?.models)
-        ? json.models
-        : Array.isArray(json)
-        ? (json as unknown[])
-        : [];
-
-      const ids = rawList
-        .map((m) => {
-          if (typeof m === 'string') return m;
-          if (m && typeof m === 'object') {
-            const obj = m as { id?: unknown; name?: unknown };
-            if (typeof obj.id === 'string') return obj.id;
-            if (typeof obj.name === 'string') return obj.name;
-          }
-          return '';
-        })
-        .filter(Boolean);
-
-      const unique = Array.from(new Set(ids)).sort((a, b) => a.localeCompare(b));
+      const unique = extractModelIds(result.json);
       res.json({ models: unique });
     } catch (err: unknown) {
       const e = err as { name?: string; message?: string };
@@ -102,6 +156,7 @@ async function startServer() {
         const cleanBase = normalizeOpenAiBase(customProvider.baseUrl);
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
+          'User-Agent': 'RoyalCut-Studio/1.0',
         };
         if (customProvider.apiKey && customProvider.apiKey.trim()) {
           headers.Authorization = `Bearer ${customProvider.apiKey.trim()}`;
@@ -123,30 +178,47 @@ async function startServer() {
           messages.push({ role: 'user', content: prompt });
         }
 
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 45000);
-        const upstream = await fetch(`${cleanBase}/chat/completions`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            model: customProvider.model.trim(),
-            messages,
-            temperature: 0.25,
-          }),
-          signal: ctrl.signal,
-        }).finally(() => clearTimeout(timer));
+        const payloadBody = JSON.stringify({
+          model: customProvider.model.trim(),
+          messages,
+          temperature: 0.25,
+        });
 
-        const data = (await upstream.json().catch(() => ({}))) as {
-          error?: { message?: string };
-          choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+        const sendChat = async (base: string) => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 45000);
+          const upstream = await fetch(`${base}/chat/completions`, {
+            method: 'POST',
+            headers,
+            body: payloadBody,
+            signal: ctrl.signal,
+          }).finally(() => clearTimeout(timer));
+          const rawText = await upstream.text();
+          let data: Record<string, unknown> = {};
+          try {
+            data = JSON.parse(rawText);
+          } catch {}
+          return { upstream, rawText, data };
         };
 
-        if (!upstream.ok) {
-          res.status(upstream.status).json({
-            error: data?.error?.message || `Provider error (${upstream.status})`,
+        let chatRes = await sendChat(cleanBase);
+        if (chatRes.upstream.status === 404 && !/\/v\d+$/i.test(cleanBase)) {
+          const v1Res = await sendChat(`${cleanBase}/v1`);
+          if (v1Res.upstream.ok || v1Res.upstream.status !== 404) {
+            chatRes = v1Res;
+          }
+        }
+
+        if (!chatRes.upstream.ok) {
+          res.status(chatRes.upstream.status).json({
+            error: extractProviderError(chatRes.data, chatRes.rawText, chatRes.upstream.status),
           });
           return;
         }
+
+        const data = chatRes.data as {
+          choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+        };
 
         const content = data?.choices?.[0]?.message?.content;
         const text =

@@ -8,23 +8,21 @@ import {
   BookOpen,
   ClipboardPaste,
   Copy,
-  Eye,
   Film,
-  FolderOpen,
   Image as ImageIcon,
   Layers,
   List,
+  Music,
   Plus,
   Scissors,
   Sliders,
   Sparkles,
   Trash2,
   Type,
-  Wand2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { TransitionType } from '../types/studio';
-import { findCalmOverlaySpot } from '../engine/aiBridge';
 import { emptyProject, getTrackDuration } from '../engine/renderer';
 import { formatTC, useStudio } from '../hooks/useStudioStore';
 
@@ -40,7 +38,6 @@ const QUICK_TRANSITIONS: Array<{ id: TransitionType; label: string }> = [
 export const TimelinePanel: React.FC = () => {
   const {
     project,
-    assets,
     assetMetaMap,
     selectedTrackId,
     selectedTransitionId,
@@ -57,7 +54,8 @@ export const TimelinePanel: React.FC = () => {
     openClipInspector,
     setSelectedOverlayId,
     setActiveModal,
-    setActiveTab,
+    openEditorPanel,
+    openPicker,
     setAiSubTab,
     updateProject,
     replaceProject,
@@ -67,9 +65,6 @@ export const TimelinePanel: React.FC = () => {
     duplicateTrack,
     deleteTrack,
     moveTrack,
-    scanAllMedia,
-    autoPlaceCaptionsY,
-    runVisionDescribe,
     toggleAiRef,
     removeAiRef,
     clearAiRefs,
@@ -98,7 +93,7 @@ export const TimelinePanel: React.FC = () => {
   const selectClipOnTimeline = (id: string, index: number) => {
     setSelectedTransitionId(null);
     setPasteTargetId(null);
-    setSelectedTrackId(id);
+    setSelectedTrackId(selectedTrackId === id ? null : id);
     const sp = spans[index];
     if (sp) seek(sp.start + Math.min(0.25, sp.dur * 0.2));
   };
@@ -127,35 +122,13 @@ export const TimelinePanel: React.FC = () => {
     splitAtPlayhead();
   };
 
-  const addOverlay = () => {
-    const id = 'o_' + Math.random().toString(36).slice(2, 6);
-    const spot = findCalmOverlaySpot(project, playhead);
-    updateProject((d) => {
-      d.overlays.push({
-        id,
-        kind: 'pill',
-        text: '@ROYALCUT',
-        x: spot.x,
-        y: spot.y,
-        start: 0,
-        end: 999,
-        size: 20,
-        color: spot.color,
-        bg: spot.bg,
-      });
-    });
-    setSelectedOverlayId(id);
-    setActiveModal('overlay');
-    notify('Placed badge in calm open spot');
-  };
-
   const runQuickAi = async (e: React.FormEvent) => {
     e.preventDefault();
     const t = quickPrompt.trim();
     if (!t || aiBusy) return;
     setQuickPrompt('');
     setAiSubTab('chat');
-    setActiveTab('ai');
+    openEditorPanel('ai');
     await sendAiPrompt(t);
   };
 
@@ -173,7 +146,7 @@ export const TimelinePanel: React.FC = () => {
 
   const durTotal = Math.max(0.2, totalDuration);
   const playPct = Math.max(0, Math.min(100, (playhead / durTotal) * 100));
-  const timelineMinPx = Math.max(320, Math.round(durTotal * 42));
+  const timelineMinPx = Math.max(300, Math.round(durTotal * 46));
 
   const seekFromLaneClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -191,7 +164,7 @@ export const TimelinePanel: React.FC = () => {
   const audioLabel = [voiceName, bgmName].filter(Boolean).join(' + ');
 
   return (
-    <div className="flex flex-col gap-2 pb-3">
+    <div className="flex flex-col gap-2 pb-2">
       <input
         ref={fileInputRef}
         type="file"
@@ -305,7 +278,7 @@ export const TimelinePanel: React.FC = () => {
         </div>
       )}
 
-      {/* Contextual Clip / Picture Strip when a clip is selected on the timeline */}
+      {/* Contextual Clip / Picture Floating Action Bar (Reference-inspired Yellow Pill Toolbar) */}
       {selectedTrack && !inspectorOpen && (
         <div className="flex flex-col gap-1.5">
           <div
@@ -337,8 +310,6 @@ export const TimelinePanel: React.FC = () => {
                   timeEnd: selectedSpan?.end,
                 })
               }
-              data-help-title="Pin Clip Reference for AI"
-              data-help-desc="Pins this clip or picture to your AI chat queue so you can stack multiple places to edit."
               className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
                 isClipPinned(selectedTrack.id) ? 'bg-blue-600 text-white' : 'hover:bg-zinc-950/10'
               }`}
@@ -353,8 +324,6 @@ export const TimelinePanel: React.FC = () => {
                 setPasteTargetId((p) => (p === selectedTrack.id ? null : selectedTrack.id));
                 setPasteText('');
               }}
-              data-help-title="Paste Motion, Color, or FX Code"
-              data-help-desc="Paste JSON or preset code directly onto this clip."
               className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0 ${
                 pasteTargetId === selectedTrack.id ? 'bg-zinc-950 text-white' : 'hover:bg-zinc-950/10'
               }`}
@@ -366,8 +335,6 @@ export const TimelinePanel: React.FC = () => {
             <button
               type="button"
               onClick={splitSelectedClip}
-              data-help-title="Split Clip"
-              data-help-desc="Cuts the selected clip into two pieces so you can trim or rearrange them."
               className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <Scissors className="w-3.5 h-3.5" />
@@ -400,7 +367,7 @@ export const TimelinePanel: React.FC = () => {
               className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <Copy className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Copy</span>
+              <span className="text-[9px]">Duplicate</span>
             </button>
 
             <button
@@ -444,52 +411,65 @@ export const TimelinePanel: React.FC = () => {
         </div>
       )}
 
-      {/* Multi-Track Timeline OR Compact Vertical List (Clean, minimal borders) */}
-      {project.tracks.length === 0 ? (
-        <div className="rounded-xl bg-zinc-100/70 dark:bg-zinc-900/50 p-4 text-center">
-          <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">No clips yet</p>
-          <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-            Tap Add Media below, add a Title Slide, or load a starter template.
-          </p>
-          <button
-            type="button"
-            onClick={() => setActiveModal('templates')}
-            className="mt-2.5 inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-xl bg-white dark:bg-zinc-800 text-xs font-semibold text-zinc-800 dark:text-zinc-200"
-          >
-            Browse Starter Templates
-          </button>
-        </div>
-      ) : viewMode === 'tracks' ? (
-        <div className="rounded-xl bg-zinc-100/80 dark:bg-zinc-900/65 overflow-hidden">
+      {/* Multi-Track Interactive Timeline Lanes (Reference Style: Music, Subtitle, Sticker/Overlay, Video Clips + Inline +) */}
+      {viewMode === 'tracks' ? (
+        <div className="rounded-xl bg-zinc-100/75 dark:bg-zinc-900/55 overflow-hidden">
           <div className="flex">
-            {/* Fixed Track Lane Labels */}
-            <div className="w-7 shrink-0 bg-zinc-200/60 dark:bg-zinc-950/60 flex flex-col select-none divide-y divide-zinc-200/70 dark:divide-zinc-800/60">
+            {/* Left Lane Icon Controls */}
+            <div className="w-10 shrink-0 bg-zinc-200/50 dark:bg-zinc-950/60 flex flex-col select-none">
               <div className="h-5" />
-              <div className="h-11 flex items-center justify-center font-mono-tabular text-[10px] font-semibold text-zinc-500">
-                V1
-              </div>
-              <div className="h-7 flex items-center justify-center font-mono-tabular text-[10px] font-semibold text-zinc-500">
-                T1
-              </div>
-              {project.overlays.length > 0 && (
-                <div className="h-6 flex items-center justify-center font-mono-tabular text-[10px] font-semibold text-zinc-500">
-                  O1
+              <button
+                type="button"
+                onClick={() => openEditorPanel('audio')}
+                title="Music & Voiceover"
+                aria-label="Add music or voiceover"
+                className="h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+              >
+                <Music className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openEditorPanel('text')}
+                title="Subtitles & Text"
+                aria-label="Add subtitle"
+                className="h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+              >
+                <Type className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openEditorPanel('overlay')}
+                title="Stickers & Overlays"
+                aria-label="Add sticker or overlay"
+                className="h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+              >
+                <Layers className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openPicker('append')}
+                title="Add Video or Photos"
+                aria-label="Add clips"
+                className="h-12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-blue-500 transition-colors"
+              >
+                <Film className="w-4 h-4" />
+              </button>
+              {audioLabel && (
+                <div className="h-5 flex items-center justify-center text-zinc-400">
+                  <Volume2 className="w-3.5 h-3.5" />
                 </div>
               )}
-              <div className="h-6 flex items-center justify-center font-mono-tabular text-[10px] font-semibold text-zinc-500">
-                A1
-              </div>
             </div>
 
-            {/* Horizontally Scrollable Shared Multi-Lane Grid */}
+            {/* Horizontally Scrollable Multi-Lane Timeline Grid */}
             <div ref={trackScrollRef} className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-              <div className="relative w-full divide-y divide-zinc-200/60 dark:divide-zinc-800/50" style={{ minWidth: `${timelineMinPx}px` }}>
+              <div className="relative w-full" style={{ minWidth: `${timelineMinPx}px` }}>
                 {/* Playhead Needle */}
                 <div
                   className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2px] bg-red-500 dark:bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)]"
                   style={{ left: `${playPct}%` }}
                 >
-                  <span className="absolute -top-0.5 -left-[4px] w-2.5 h-2.5 rounded-full bg-red-500 dark:bg-white ring-2 ring-zinc-950/60" />
+                  <span className="absolute -top-0.5 -left-[4px] w-2.5 h-2.5 rounded-full bg-red-500 dark:bg-white" />
                 </div>
 
                 {/* Time Ruler */}
@@ -518,178 +498,18 @@ export const TimelinePanel: React.FC = () => {
                   ))}
                 </div>
 
-                {/* V1 Lane: Clips + Interactive Transition Seam Nodes */}
-                <div className="relative h-11 p-1 flex items-center gap-0.5">
-                  {spans.map((sp, i) => {
-                    const tr = sp.track;
-                    const meta = tr.asset ? assetMetaMap.get(tr.asset) : undefined;
-                    const isSelected = tr.id === selectedTrackId;
-                    const isPlayingHere = i === playingTrackIndex;
-                    const hasTrans = tr.transition && tr.transition.type !== 'cut';
-                    const isTransSelected = selectedTransitionId === tr.id;
-
-                    return (
-                      <React.Fragment key={tr.id}>
-                        {i > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => selectTransitionOnTimeline(tr.id, i)}
-                            title={`Edit transition into Clip ${i + 1} (${tr.transition?.type || 'cut'})`}
-                            aria-label={`Edit transition into Clip ${i + 1}`}
-                            data-help-title={`Transition Seam ${i}→${i + 1}`}
-                            data-help-desc="Tap to pick a transition, paste transition/FX code, or pin this cut to AI."
-                            className={`z-10 w-5 h-7 -mx-1 rounded-md flex items-center justify-center shrink-0 transition-transform ${
-                              isTransSelected
-                                ? 'bg-amber-400 text-zinc-950 scale-110 shadow'
-                                : hasTrans
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-zinc-300/90 dark:bg-zinc-700/90 text-zinc-700 dark:text-zinc-200 hover:bg-amber-400 hover:text-zinc-950'
-                            }`}
-                          >
-                            <span className="text-[9px] font-bold leading-none">
-                              {tr.transition?.type === 'fade'
-                                ? 'F'
-                                : tr.transition?.type === 'zoom'
-                                ? 'Z'
-                                : tr.transition?.type === 'flash'
-                                ? '✦'
-                                : tr.transition?.type === 'slideLeft'
-                                ? '›'
-                                : tr.transition?.type === 'wipeUp'
-                                ? '▲'
-                                : '│'}
-                            </span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => selectClipOnTimeline(tr.id, i)}
-                          onDoubleClick={() => openClipInspector(tr.id, 'basics')}
-                          style={{ flex: Math.max(0.25, sp.dur) }}
-                          data-help-title={`Clip ${i + 1}: ${tr.label || 'Clip'}`}
-                          data-help-desc="Tap once to select, paste code, or pin to AI; double-tap for full inspector."
-                          className={`relative h-full min-w-[54px] rounded-lg overflow-hidden text-left transition-all ${
-                            isSelected
-                              ? 'ring-2 ring-amber-400'
-                              : isPlayingHere
-                              ? 'ring-1 ring-zinc-400'
-                              : ''
-                          }`}
-                        >
-                          {tr.type === 'card' ? (
-                            <div
-                              className="absolute inset-0 opacity-85"
-                              style={{
-                                background: `linear-gradient(135deg, ${tr.card?.bg1 || '#070B19'}, ${
-                                  tr.card?.bg2 || '#1D4ED8'
-                                })`,
-                              }}
-                            />
-                          ) : meta?.thumbUrl ? (
-                            <img
-                              src={meta.thumbUrl}
-                              alt={tr.label}
-                              className="absolute inset-0 w-full h-full object-cover opacity-80"
-                            />
-                          ) : (
-                            <div className="absolute inset-0 bg-zinc-800 flex items-center justify-center">
-                              {tr.type === 'video' ? (
-                                <Film className="w-3.5 h-3.5 text-zinc-400" />
-                              ) : (
-                                <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
-                              )}
-                            </div>
-                          )}
-                          <div className="relative z-10 h-full px-1.5 py-0.5 bg-gradient-to-t from-black/75 via-black/25 to-transparent flex flex-col justify-between text-white">
-                            <span className="text-[10px] font-semibold truncate leading-tight">
-                              {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
-                            </span>
-                            <span className="font-mono-tabular text-[9px] text-white/80 leading-none">
-                              {sp.dur.toFixed(1)}s
-                            </span>
-                          </div>
-                        </button>
-                      </React.Fragment>
-                    );
-                  })}
-
+                {/* A1 Music / Voiceover Lane (Tap to add music) */}
+                <div className="relative h-8 py-0.5 px-1">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    title="Add clip at end"
-                    aria-label="Add clip to timeline"
-                    className="ml-0.5 w-8 h-full rounded-lg bg-zinc-200/80 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* T1 Lane: Timed Captions */}
-                <div className="relative h-7 p-0.5">
-                  {project.captions.items.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('text')}
-                      className="w-full h-full rounded bg-zinc-200/50 dark:bg-zinc-800/40 text-[10px] text-zinc-400 hover:text-zinc-200 flex items-center justify-center"
-                    >
-                      Tap to add captions
-                    </button>
-                  ) : (
-                    project.captions.items.map((cap) => {
-                      const s = Math.max(0, Math.min(durTotal, cap.start));
-                      const e = Math.max(s + 0.1, Math.min(durTotal, cap.end));
-                      const left = (s / durTotal) * 100;
-                      const width = Math.max(6, ((e - s) / durTotal) * 100);
-                      return (
-                        <button
-                          key={cap.id}
-                          type="button"
-                          onClick={() => {
-                            seek(s + 0.05);
-                            setActiveTab('text');
-                          }}
-                          style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%` }}
-                          className="absolute top-0.5 bottom-0.5 rounded bg-emerald-600/85 hover:bg-emerald-500 text-white px-1.5 text-[10px] font-medium truncate text-left"
-                        >
-                          {cap.text}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* O1 Lane: Auto-Scanned Overlays */}
-                {project.overlays.length > 0 && (
-                  <div className="relative h-6 p-0.5 flex items-center gap-1">
-                    {project.overlays.map((ov) => (
-                      <button
-                        key={ov.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedOverlayId(ov.id);
-                          setActiveModal('overlay');
-                        }}
-                        className="h-full max-w-[160px] rounded bg-blue-600/85 hover:bg-blue-500 text-white px-2 text-[10px] font-semibold truncate shrink-0"
-                      >
-                        {ov.text || 'Badge'}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* A1 Lane: Voice & Music */}
-                <div className="relative h-6 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('text')}
-                    className={`w-full h-full rounded px-2 flex items-center justify-between text-[10px] transition-colors ${
+                    onClick={() => openEditorPanel('audio')}
+                    className={`w-full h-full rounded-lg px-2.5 flex items-center justify-between text-[11px] transition-colors ${
                       audioLabel
                         ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium'
-                        : 'bg-zinc-200/40 dark:bg-zinc-800/35 text-zinc-400 hover:text-zinc-200'
+                        : 'bg-zinc-200/60 dark:bg-zinc-800/55 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >
-                    <span className="truncate">{audioLabel || 'Tap to add voiceover or music'}</span>
+                    <span className="truncate">{audioLabel || 'Tap to add music or voiceover'}</span>
                     {project.audio.bgm && (
                       <span className="font-mono-tabular text-[9px] opacity-80 shrink-0 ml-2">
                         Soften {project.audio.bgm.duck !== false ? 'ON' : 'OFF'}
@@ -697,100 +517,325 @@ export const TimelinePanel: React.FC = () => {
                     )}
                   </button>
                 </div>
+
+                {/* T1 Subtitle Lane (Tap to add subtitle) */}
+                <div className="relative h-8 py-0.5 px-1">
+                  {project.captions.items.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => openEditorPanel('text')}
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                    >
+                      Tap to add subtitle
+                    </button>
+                  ) : (
+                    <div className="relative w-full h-full">
+                      {project.captions.items.map((cap) => {
+                        const s = Math.max(0, Math.min(durTotal, cap.start));
+                        const e = Math.max(s + 0.1, Math.min(durTotal, cap.end));
+                        const left = (s / durTotal) * 100;
+                        const width = Math.max(8, ((e - s) / durTotal) * 100);
+                        return (
+                          <button
+                            key={cap.id}
+                            type="button"
+                            onClick={() => {
+                              seek(s + 0.05);
+                              openEditorPanel('text');
+                            }}
+                            style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%` }}
+                            className="absolute top-0 bottom-0 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 text-white px-2 text-[10px] font-medium truncate text-left"
+                          >
+                            {cap.text}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* O1 Sticker / Overlay Lane (Always visible like reference: Tap to add sticker / Overlay) */}
+                <div className="relative h-8 py-0.5 px-1 flex items-center gap-1">
+                  {project.overlays.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => openEditorPanel('overlay')}
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                    >
+                      Tap to add sticker / Overlay
+                    </button>
+                  ) : (
+                    <>
+                      {project.overlays.map((ov) => (
+                        <button
+                          key={ov.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedOverlayId(ov.id);
+                            setActiveModal('overlay');
+                          }}
+                          className="h-full max-w-[160px] rounded-lg bg-blue-600/85 hover:bg-blue-500 text-white px-2 text-[10px] font-semibold truncate shrink-0"
+                        >
+                          {ov.text || 'Overlay'}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => openEditorPanel('overlay')}
+                        aria-label="Manage overlays"
+                        className="h-full px-2 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-semibold shrink-0"
+                      >
+                        +
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* V1 Video & Image Clips Lane (Cover/Card + inline + Add buttons at start & end) */}
+                <div className="relative h-12 p-1 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openPicker('append')}
+                    title="Add photos or videos"
+                    aria-label="Select and add clips"
+                    className="w-8 h-full rounded-lg bg-white dark:bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center justify-center shrink-0 shadow-sm transition-colors"
+                  >
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                  </button>
+
+                  {spans.length === 0 ? (
+                    <div className="flex-1 h-full flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openPicker('append')}
+                        className="flex-1 h-full rounded-lg bg-zinc-200/70 dark:bg-zinc-800/70 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 px-3 text-left truncate transition-colors"
+                      >
+                        Tap + to select photos or videos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={addBlankCard}
+                        className="h-full px-3 rounded-lg bg-zinc-200/70 dark:bg-zinc-800/70 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Type className="w-3.5 h-3.5 text-blue-500" />
+                        <span>Title Card</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {spans.map((sp, i) => {
+                        const tr = sp.track;
+                        const meta = tr.asset ? assetMetaMap.get(tr.asset) : undefined;
+                        const isSelected = tr.id === selectedTrackId;
+                        const isPlayingHere = i === playingTrackIndex;
+                        const hasTrans = tr.transition && tr.transition.type !== 'cut';
+                        const isTransSelected = selectedTransitionId === tr.id;
+
+                        return (
+                          <React.Fragment key={tr.id}>
+                            {i > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => selectTransitionOnTimeline(tr.id, i)}
+                                title={`Edit transition into Clip ${i + 1} (${tr.transition?.type || 'cut'})`}
+                                aria-label={`Edit transition into Clip ${i + 1}`}
+                                className={`z-10 w-5 h-7 -mx-1 rounded-md flex items-center justify-center shrink-0 transition-transform ${
+                                  isTransSelected
+                                    ? 'bg-amber-400 text-zinc-950 scale-110 shadow'
+                                    : hasTrans
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-zinc-300/90 dark:bg-zinc-700/90 text-zinc-700 dark:text-zinc-200 hover:bg-amber-400 hover:text-zinc-950'
+                                }`}
+                              >
+                                <span className="text-[9px] font-bold leading-none">
+                                  {tr.transition?.type === 'fade'
+                                    ? 'F'
+                                    : tr.transition?.type === 'zoom'
+                                    ? 'Z'
+                                    : tr.transition?.type === 'flash'
+                                    ? '✦'
+                                    : tr.transition?.type === 'slideLeft'
+                                    ? '›'
+                                    : tr.transition?.type === 'wipeUp'
+                                    ? '▲'
+                                    : '│'}
+                                </span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => selectClipOnTimeline(tr.id, i)}
+                              onDoubleClick={() => openClipInspector(tr.id, 'basics')}
+                              style={{ flex: Math.max(0.25, sp.dur) }}
+                              className={`relative h-full min-w-[58px] rounded-lg overflow-hidden text-left transition-all ${
+                                isSelected
+                                  ? 'ring-2 ring-amber-400'
+                                  : isPlayingHere
+                                  ? 'ring-1 ring-zinc-400'
+                                  : ''
+                              }`}
+                            >
+                              {tr.type === 'card' ? (
+                                <div
+                                  className="absolute inset-0 opacity-85"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${tr.card?.bg1 || '#070B19'}, ${
+                                      tr.card?.bg2 || '#1D4ED8'
+                                    })`,
+                                  }}
+                                />
+                              ) : meta?.thumbUrl ? (
+                                <img
+                                  src={meta.thumbUrl}
+                                  alt={tr.label}
+                                  className="absolute inset-0 w-full h-full object-cover opacity-85"
+                                />
+                              ) : (
+                                <div className="absolute inset-0 bg-zinc-800 flex items-center justify-center">
+                                  {tr.type === 'video' ? (
+                                    <Film className="w-3.5 h-3.5 text-zinc-400" />
+                                  ) : (
+                                    <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
+                                  )}
+                                </div>
+                              )}
+                              <div className="relative z-10 h-full px-1.5 py-0.5 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex flex-col justify-between text-white">
+                                <span className="text-[10px] font-semibold truncate leading-tight">
+                                  {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
+                                </span>
+                                <span className="font-mono-tabular text-[9px] text-white/85 leading-none">
+                                  {sp.dur.toFixed(1)}s
+                                </span>
+                              </div>
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() => openPicker('append')}
+                        title="Add clip at end"
+                        aria-label="Add clip at end"
+                        className="w-8 h-full rounded-lg bg-white dark:bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center justify-center shrink-0 shadow-sm transition-colors"
+                      >
+                        <Plus className="w-4 h-4 stroke-[2.5]" />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* Audio Volume Bar Strip */}
+                {audioLabel && (
+                  <div className="h-5 px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditorPanel('audio')}
+                      className="w-full h-full rounded bg-amber-500/20 text-[9px] font-mono-tabular text-amber-700 dark:text-amber-300 px-2 text-left truncate"
+                    >
+                      {audioLabel}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         </div>
       ) : (
         <div className="divide-y divide-zinc-200 dark:divide-zinc-800/80 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 overflow-hidden">
-          {project.tracks.map((tr, i) => {
-            const meta = tr.asset ? assetMetaMap.get(tr.asset) : undefined;
-            const dur = getTrackDuration(tr).toFixed(1);
-            const isSelected = tr.id === selectedTrackId;
-            const isPlayingHere = i === playingTrackIndex;
-            const metaParts = [
-              `${dur}s`,
-              tr.type === 'video' ? `${(tr.in || 0).toFixed(1)}–${(tr.out || 1).toFixed(1)}s` : null,
-              tr.look !== 'none' ? tr.look : null,
-              ...(tr.fx || []).map((f) => f.id),
-            ].filter(Boolean);
+          {project.tracks.length === 0 ? (
+            <div className="p-4 text-center text-xs text-zinc-500">No clips yet. Tap Add below to select photos or videos.</div>
+          ) : (
+            project.tracks.map((tr, i) => {
+              const meta = tr.asset ? assetMetaMap.get(tr.asset) : undefined;
+              const dur = getTrackDuration(tr).toFixed(1);
+              const isSelected = tr.id === selectedTrackId;
+              const isPlayingHere = i === playingTrackIndex;
+              const metaParts = [
+                `${dur}s`,
+                tr.type === 'video' ? `${(tr.in || 0).toFixed(1)}–${(tr.out || 1).toFixed(1)}s` : null,
+                tr.look !== 'none' ? tr.look : null,
+                ...(tr.fx || []).map((f) => f.id),
+              ].filter(Boolean);
 
-            return (
-              <div
-                key={tr.id}
-                onClick={() => selectClipOnTimeline(tr.id, i)}
-                role="button"
-                tabIndex={0}
-                className={`flex items-center gap-2.5 p-2 cursor-pointer transition-colors ${
-                  isSelected
-                    ? 'bg-amber-50/70 dark:bg-amber-950/25'
-                    : isPlayingHere
-                    ? 'bg-zinc-100 dark:bg-zinc-800/40'
-                    : 'hover:bg-zinc-100/70 dark:hover:bg-zinc-800/30'
-                }`}
-              >
-                <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-950 shrink-0 flex items-center justify-center">
-                  {tr.type === 'card' ? (
-                    <div
-                      className="w-full h-full flex items-center justify-center p-1 text-center text-[8px] font-bold text-white leading-tight"
-                      style={{
-                        background: `linear-gradient(135deg, ${tr.card?.bg1 || '#070B19'}, ${
-                          tr.card?.bg2 || '#1D4ED8'
-                        })`,
-                      }}
-                    >
-                      {(tr.card?.headline || 'CARD').slice(0, 14)}
+              return (
+                <div
+                  key={tr.id}
+                  onClick={() => selectClipOnTimeline(tr.id, i)}
+                  role="button"
+                  tabIndex={0}
+                  className={`flex items-center gap-2.5 p-2 cursor-pointer transition-colors ${
+                    isSelected
+                      ? 'bg-amber-50/70 dark:bg-amber-950/25'
+                      : isPlayingHere
+                      ? 'bg-zinc-100 dark:bg-zinc-800/40'
+                      : 'hover:bg-zinc-100/70 dark:hover:bg-zinc-800/30'
+                  }`}
+                >
+                  <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-950 shrink-0 flex items-center justify-center">
+                    {tr.type === 'card' ? (
+                      <div
+                        className="w-full h-full flex items-center justify-center p-1 text-center text-[8px] font-bold text-white leading-tight"
+                        style={{
+                          background: `linear-gradient(135deg, ${tr.card?.bg1 || '#070B19'}, ${
+                            tr.card?.bg2 || '#1D4ED8'
+                          })`,
+                        }}
+                      >
+                        {(tr.card?.headline || 'CARD').slice(0, 14)}
+                      </div>
+                    ) : meta?.thumbUrl ? (
+                      <img src={meta.thumbUrl} alt={tr.label} className="w-full h-full object-cover" />
+                    ) : (
+                      <Film className="w-4 h-4 text-zinc-500" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
                     </div>
-                  ) : meta?.thumbUrl ? (
-                    <img src={meta.thumbUrl} alt={tr.label} className="w-full h-full object-cover" />
-                  ) : (
-                    <Film className="w-4 h-4 text-zinc-500" />
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                    {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono-tabular">
+                      {metaParts.join(' · ')}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono-tabular">
-                    {metaParts.join(' · ')}
+
+                  <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => openClipInspector(tr.id, 'basics')}
+                      className="h-7 px-2 rounded-lg bg-blue-600 text-white text-[11px] font-semibold"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={i === 0}
+                      onClick={() => moveTrack(i, -1)}
+                      aria-label={`Move clip ${i + 1} up`}
+                      className="w-7 h-7 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={i === project.tracks.length - 1}
+                      onClick={() => moveTrack(i, 1)}
+                      aria-label={`Move clip ${i + 1} down`}
+                      className="w-7 h-7 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    onClick={() => openClipInspector(tr.id, 'basics')}
-                    className="h-7 px-2 rounded-lg bg-blue-600 text-white text-[11px] font-semibold"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={i === 0}
-                    onClick={() => moveTrack(i, -1)}
-                    aria-label={`Move clip ${i + 1} up`}
-                    className="w-7 h-7 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={i === project.tracks.length - 1}
-                    onClick={() => moveTrack(i, 1)}
-                    aria-label={`Move clip ${i + 1} down`}
-                    className="w-7 h-7 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 disabled:opacity-30 flex items-center justify-center"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       )}
 
-      {/* Stacked AI References (if any pinned from clips/images/cuts) */}
+      {/* Stacked AI References (when pinned from clips/images/cuts) */}
       {aiRefs.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
           <span className="text-zinc-400 shrink-0">Refs:</span>
@@ -820,7 +865,7 @@ export const TimelinePanel: React.FC = () => {
         </div>
       )}
 
-      {/* Inline Quick AI Prompt Bar + Skills.md Shortcut */}
+      {/* Compact Quick AI Prompt Row + Skills Shortcut + View Mode Toggle */}
       <form onSubmit={runQuickAi} className="flex items-center gap-1.5">
         <div className="flex-1 min-w-0 flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 focus-within:ring-1 focus-within:ring-blue-500">
           <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -833,8 +878,6 @@ export const TimelinePanel: React.FC = () => {
                 ? `Ask AI about ${aiRefs.map((r) => r.label).join(' + ')}…`
                 : 'Ask AI to edit (e.g. warm look, smooth fade)…'
             }
-            data-help-title="Quick AI Command"
-            data-help-desc="Type what you want changed in plain English (plus any pinned @References) and tap Run."
             className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
           />
         </div>
@@ -842,14 +885,13 @@ export const TimelinePanel: React.FC = () => {
           type="button"
           onClick={() => {
             setAiSubTab('skills');
-            setActiveTab('ai');
+            openEditorPanel('ai');
           }}
-          data-help-title="Edit Skills.md System Prompts"
-          data-help-desc="Opens the live skills.md system instructions panel so you can customize how AI edits your videos."
+          title="Edit Skills.md system prompts"
           className="h-9 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-blue-500 inline-flex items-center gap-1 shrink-0"
         >
           <BookOpen className="w-3.5 h-3.5" />
-          <span>Skills</span>
+          <span className="hidden sm:inline">Skills</span>
         </button>
         <button
           type="submit"
@@ -860,189 +902,65 @@ export const TimelinePanel: React.FC = () => {
         </button>
       </form>
 
-      {/* Single Horizontal Scrollable Tool Strip (Clean unboxed surfaces) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5 shrink-0" />
-          <span>Add Media</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={addBlankCard}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 text-xs font-medium whitespace-nowrap shrink-0"
-        >
-          <Type className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-          <span>Title Slide</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={splitAtPlayhead}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
-        >
-          <Scissors className="w-3.5 h-3.5" />
-          <span>Cut Here</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={addOverlay}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
-        >
-          <Layers className="w-3.5 h-3.5 text-blue-500" />
-          <span>+ Badge</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => scanAllMedia(false)}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>Scan Space</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={aiBusy}
-          onClick={runVisionDescribe}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 disabled:opacity-50 whitespace-nowrap shrink-0"
-        >
-          <Wand2 className="w-3.5 h-3.5" />
-          <span>{aiBusy ? 'Scanning…' : 'AI Describe'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={autoPlaceCaptionsY}
-          className="min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
-        >
-          Auto Text Spot
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveModal('pool')}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-zinc-500" />
-          <span>Library ({assets.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            updateProject((d) => {
-              d.meta.fill = true;
-              d.tracks.forEach((t) => {
-                t.fit = 'cover';
-              });
-            });
-            notify('All clips set to fill screen');
-          }}
-          className="min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0"
-        >
-          Fill Screen
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            updateProject((d) => {
-              d.meta.fill = true;
-              d.tracks.forEach((t) => {
-                t.fit = 'contain-blur';
-              });
-            });
-            notify('Added blurred background behind clips');
-          }}
-          className="min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0"
-        >
-          Blur Sides
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            updateProject((d) => {
-              d.tracks.forEach((t, i) => {
-                if (i > 0) t.transition = { type: 'fade', sec: 0.25 };
-              });
-            });
-            notify('Added smooth fades between all clips');
-          }}
-          className="min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0"
-        >
-          Fade Cuts
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setViewMode((v) => (v === 'tracks' ? 'list' : 'tracks'))}
-          className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0"
-        >
-          <List className="w-3.5 h-3.5" />
-          <span>{viewMode === 'tracks' ? 'List' : 'Tracks'}</span>
-        </button>
-
-        {!confirmReset ? (
-          <button
-            type="button"
-            onClick={() => setConfirmReset(true)}
-            className="min-h-[34px] px-2.5 rounded-xl bg-red-500/10 text-xs font-medium text-red-600 dark:text-red-400 whitespace-nowrap shrink-0"
-          >
-            Clear
-          </button>
-        ) : (
-          <div className="inline-flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                replaceProject(emptyProject());
-                setSelectedTrackId(null);
-                setSelectedTransitionId(null);
-                setInspectorOpen(false);
-                seek(0);
-                setConfirmReset(false);
-                notify('Started blank project');
-              }}
-              className="min-h-[34px] px-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold whitespace-nowrap"
-            >
-              Confirm
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmReset(false)}
-              className="min-h-[34px] px-2 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-xs font-medium whitespace-nowrap"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Automatic Spatial & White-Space Scan Status Strip (single flat line, zero boxes) */}
-      {(layoutReport.whiteSpaceZones.length > 0 || layoutReport.warnings.length > 0 || project.tracks.length > 0) && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
+      {/* Auto-scan + View Toggle + Clear (Single subtle line) */}
+      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
+        <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap">
           {layoutReport.warnings.length > 0 ? (
-            <span className="text-amber-600 dark:text-amber-400 font-medium whitespace-nowrap">
+            <span className="text-amber-600 dark:text-amber-400 font-medium">
               ⚠ {layoutReport.warnings[0]}
             </span>
-          ) : (
-            <span className="whitespace-nowrap">
+          ) : project.tracks.length > 0 ? (
+            <span>
               Auto-scan · Safe text: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
-              {layoutReport.whiteSpaceZones.length > 0 && (
-                <> · White space: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}</strong></>
-              )}
             </span>
+          ) : (
+            <span>Tap + on track or use tools below</span>
           )}
         </div>
-      )}
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode((v) => (v === 'tracks' ? 'list' : 'tracks'))}
+            className="inline-flex items-center gap-1 text-[11px] font-medium hover:text-zinc-900 dark:hover:text-zinc-200"
+          >
+            <List className="w-3 h-3" />
+            <span>{viewMode === 'tracks' ? 'List' : 'Tracks'}</span>
+          </button>
+
+          {project.tracks.length > 0 &&
+            (!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="text-[11px] font-medium text-zinc-400 hover:text-red-500"
+              >
+                Clear
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    replaceProject(emptyProject());
+                    setSelectedTrackId(null);
+                    setSelectedTransitionId(null);
+                    setInspectorOpen(false);
+                    seek(0);
+                    setConfirmReset(false);
+                    notify('Cleared timeline');
+                  }}
+                  className="text-red-500 font-semibold"
+                >
+                  Confirm
+                </button>
+                <button type="button" onClick={() => setConfirmReset(false)} className="text-zinc-400">
+                  Cancel
+                </button>
+              </span>
+            ))}
+        </div>
+      </div>
     </div>
   );
 };

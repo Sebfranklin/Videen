@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { OverlayKind } from '../types/studio';
 import { extractJsonPayload } from '../engine/aiBridge';
-import { STARTER_TEMPLATES, emptyProject } from '../engine/renderer';
+import { emptyProject } from '../engine/renderer';
 import { DEFAULT_VAULT } from '../engine/sandboxFx';
 import { formatTC, useStudio } from '../hooks/useStudioStore';
 
@@ -36,7 +36,6 @@ export const Modals: React.FC = () => {
     setSelectedTrackId,
     updateProject,
     replaceProject,
-    loadTemplate,
     useAssetFromPool,
     purgeUnusedMedia,
     applyAiJsonText,
@@ -177,7 +176,7 @@ export const Modals: React.FC = () => {
   // Health check items
   const getHealthItems = () => {
     const issues: Array<{ level: 'ok' | 'warn' | 'bad'; text: string }> = [];
-    if (!project.tracks.length) issues.push({ level: 'bad', text: 'Timeline is empty. Add media or load a template.' });
+    if (!project.tracks.length) issues.push({ level: 'bad', text: 'Timeline is empty. Add photos, videos, or a title card.' });
     spans.forEach((s) => {
       if (s.dur < 0.4) issues.push({ level: 'warn', text: `Clip ${s.index + 1} is ${s.dur.toFixed(2)}s, which may flash by.` });
     });
@@ -202,7 +201,6 @@ export const Modals: React.FC = () => {
 
   const commands = [
     { label: 'Play / Pause', action: () => togglePlay() },
-    { label: 'Starter Templates', action: () => setActiveModal('templates') },
     { label: 'Check Project Health', action: () => setActiveModal('health') },
     { label: 'Project Statistics', action: () => setActiveModal('stats') },
     { label: 'Recover Earlier Snapshot', action: () => setActiveModal('snapshots') },
@@ -235,41 +233,6 @@ export const Modals: React.FC = () => {
         <div className="sm:hidden flex justify-center pt-2">
           <div className="w-9 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" />
         </div>
-
-        {/* TEMPLATES */}
-        {activeModal === 'templates' && (
-          <>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
-              <h3 className="text-sm font-semibold">Starter Templates</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-2.5 overflow-y-auto studio-scroll pb-safe">
-              {STARTER_TEMPLATES.map((tpl) => (
-                <div
-                  key={tpl.id}
-                  className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{tpl.title}</span>
-                      <span className="text-xs font-mono-tabular text-zinc-500">· {tpl.ratio}</span>
-                    </div>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{tpl.desc}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => loadTemplate(tpl.id)}
-                    className="min-h-[36px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shrink-0"
-                  >
-                    Load
-                  </button>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
 
         {/* MEDIA POOL */}
         {activeModal === 'pool' && (

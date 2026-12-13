@@ -23,7 +23,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { FULL_SKILL, PROVIDER_PRESETS, normBaseUrl } from '../engine/aiBridge';
+import { FULL_SKILL, PRESET_SUGGESTED_MODELS, PROVIDER_PRESETS, normBaseUrl } from '../engine/aiBridge';
 import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
 
@@ -42,6 +42,7 @@ export const AiStudioPanel: React.FC = () => {
     aiBusy,
     activeModal,
     aiSubTab,
+    chatFullScreen,
     skills,
     aiRefs,
     layoutReport,
@@ -52,6 +53,7 @@ export const AiStudioPanel: React.FC = () => {
     setByok,
     fetchModels,
     setAiSubTab,
+    setChatFullScreen,
     addSkill,
     updateSkill,
     toggleSkill,
@@ -81,7 +83,6 @@ export const AiStudioPanel: React.FC = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFxDrawer, setShowFxDrawer] = useState(false);
   const [showRefPicker, setShowRefPicker] = useState(false);
-  const [chatFullScreen, setChatFullScreen] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [modelFilter, setModelFilter] = useState('');
 
@@ -239,7 +240,7 @@ export const AiStudioPanel: React.FC = () => {
           <button
             type="button"
             data-guide-bypass={chatFullScreen ? 'true' : undefined}
-            onClick={() => setChatFullScreen((v) => !v)}
+            onClick={() => setChatFullScreen(!chatFullScreen)}
             title={chatFullScreen ? 'Exit Full Screen' : 'Full Screen Chat'}
             aria-label={chatFullScreen ? 'Exit full screen chat' : 'Full screen chat'}
             data-help-title={chatFullScreen ? 'Exit Full Screen Chat' : 'Full Screen Chat'}
@@ -572,11 +573,19 @@ export const AiStudioPanel: React.FC = () => {
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   {PROVIDER_PRESETS.map(([label, url]) => {
                     const active = normBaseUrl(byok.baseUrl) === normBaseUrl(url);
+                    const suggested = PRESET_SUGGESTED_MODELS[normBaseUrl(url)] || [];
                     return (
                       <button
                         key={label}
                         type="button"
-                        onClick={() => setByok({ ...byok, provider: 'openai', baseUrl: url })}
+                        onClick={() =>
+                          setByok({
+                            ...byok,
+                            provider: 'openai',
+                            baseUrl: url,
+                            model: suggested.length && !suggested.includes(byok.model) ? suggested[0] : byok.model,
+                          })
+                        }
                         className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                           active
                             ? 'bg-blue-600 text-white'
@@ -665,9 +674,48 @@ export const AiStudioPanel: React.FC = () => {
                   </button>
                 </div>
                 {modelsError && (
-                  <p className="text-[11px] text-red-600 dark:text-red-400">{modelsError}</p>
+                  <p className="text-[11px] leading-snug text-red-600 dark:text-red-400">{modelsError}</p>
                 )}
               </div>
+
+              {/* Quick Suggested Models when /models wasn't fetched or returned 402/auth error */}
+              {availableModels.length === 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Quick Model Picks
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {(
+                      PRESET_SUGGESTED_MODELS[normBaseUrl(byok.baseUrl)] || [
+                        'gpt-4o-mini',
+                        'gpt-4.1-mini',
+                        'openai/gpt-4o-mini',
+                        'deepseek-chat',
+                        'llama-3.3-70b-versatile',
+                      ]
+                    ).map((m) => {
+                      const selected = byok.model === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            setByok({ ...byok, provider: 'openai', model: m });
+                            notify(`Model set to ${m}`);
+                          }}
+                          className={`h-7 px-2.5 rounded-lg font-mono-tabular text-[11px] whitespace-nowrap shrink-0 transition-colors ${
+                            selected
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-zinc-800'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Listed Models Picker */}
               {availableModels.length > 0 && (
