@@ -1127,7 +1127,7 @@ export const TimelinePanel: React.FC = () => {
                 ? `Ask AI about ${aiRefs.map((r) => r.label).join(' + ')}…`
                 : 'Ask AI to edit (e.g. warm look, smooth fade)…'
             }
-            className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+            className="flex-1 min-w-0 h-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
           />
         </div>
         <button
@@ -1171,7 +1171,7 @@ export const TimelinePanel: React.FC = () => {
           <button
             type="button"
             onClick={() => setViewMode((v) => (v === 'tracks' ? 'list' : 'tracks'))}
-            className="inline-flex items-center gap-1 text-[11px] font-medium hover:text-zinc-900 dark:hover:text-zinc-200"
+            className="inline-flex items-center gap-1 min-h-[28px] px-1 -mx-1 rounded-md text-[11px] font-medium hover:text-zinc-900 dark:hover:text-zinc-200"
           >
             <List className="w-3 h-3" />
             <span>{viewMode === 'tracks' ? 'List' : 'Tracks'}</span>
