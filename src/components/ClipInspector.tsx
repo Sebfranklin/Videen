@@ -145,7 +145,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
       className={
         inline
           ? 'h-full flex flex-col bg-white dark:bg-zinc-950'
-          : 'fixed inset-x-0 bottom-0 z-40 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 rounded-t-2xl shadow-2xl max-h-[54dvh] flex flex-col'
+          : 'w-full shrink-0 flex flex-col bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 rounded-t-2xl shadow-sm'
       }
       role="region"
       aria-label="Clip Editor"
@@ -163,7 +163,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
             <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <span className="font-mono-tabular text-xs font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">
+          <span className="font-mono-tabular text-xs font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
             {trackIndex + 1}/{project.tracks.length}
           </span>
           <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
@@ -264,7 +264,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Clip Name</label>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Clip Name</label>
                 <input
                   type="text"
                   value={track.label || ''}
@@ -276,7 +276,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
               {track.type !== 'video' ? (
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">How Long (sec)</label>
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Duration (seconds)</label>
                   <input
                     type="number"
                     min={0.2}
@@ -293,7 +293,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">
                     Speed ({track.speed ?? 1}×)
                   </label>
                   <input
@@ -316,7 +316,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
             {track.type === 'video' && (
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Start (sec)</label>
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Start (seconds)</label>
                   <input
                     type="number"
                     min={0}
@@ -331,7 +331,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">End (sec)</label>
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">End (seconds)</label>
                   <input
                     type="number"
                     min={0.2}
@@ -347,7 +347,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">
                     Sound {Math.round((track.vol ?? 0) * 100)}%
                   </label>
                   <input
@@ -366,7 +366,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
             {track.type !== 'card' && (
               <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">How It Fits Screen</label>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">How It Fits Screen</label>
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                   {FRAMING_OPTS.map((f) => {
                     const on = (track.fit || 'cover') === f.id;
@@ -394,7 +394,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
             {track.type === 'card' && (
               <div className="space-y-2.5 pt-2 border-t border-zinc-200 dark:border-zinc-800/80">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Big Headline</label>
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Big Headline</label>
                   <textarea
                     rows={2}
                     value={track.card?.headline || ''}
@@ -409,7 +409,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Subtitle</label>
+                    <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Subtitle</label>
                     <input
                       type="text"
                       value={track.card?.subtext || ''}
@@ -419,7 +419,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">Top Label</label>
+                    <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Top Label</label>
                     <input
                       type="text"
                       value={track.card?.badge || ''}
@@ -526,7 +526,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
         {inspectorTab === 'color' && (
           <div className="space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">Color Filter</label>
+              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Color Filter</label>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {LOOK_OPTS.map((lk) => {
                   const on = (track.look || 'none') === lk.id;
@@ -552,7 +552,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">
                   Brightness <span className="font-mono-tabular">{track.brightness || 0}</span>
                 </label>
                 <input
@@ -567,7 +567,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">
                   Contrast <span className="font-mono-tabular">{track.contrast || 0}</span>
                 </label>
                 <input
@@ -588,7 +588,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
         {inspectorTab === 'motion' && (
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">Camera Motion</label>
+              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Camera Motion</label>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {MOTION_OPTS.map((m) => (
                   <button
@@ -617,7 +617,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">Transition Into Clip</label>
+              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Transition Into Clip</label>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {TRANS_OPTS.map((tr) => {
                   const on = (track.transition?.type || 'cut') === tr.id;
@@ -746,7 +746,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
         {inspectorTab === 'fx' && (
           <div>
-            <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-2">
+            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-2">
               Tap effects to layer on this clip
             </label>
             <div className="flex flex-wrap items-center gap-1.5">

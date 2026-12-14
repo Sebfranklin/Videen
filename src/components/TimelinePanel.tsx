@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -22,7 +22,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { TransitionType } from '../types/studio';
+import { Track, TransitionType } from '../types/studio';
 import { emptyProject, getTrackDuration } from '../engine/renderer';
 import { useStudio } from '../hooks/useStudioStore';
 import { buildRulerMarks } from '../engine/timecode';
@@ -59,6 +59,7 @@ export const TimelinePanel: React.FC = () => {
     openPicker,
     setAiSubTab,
     updateProject,
+    saveUndoCheckpoint,
     previewScene,
     replaceProject,
     handleUploadedFiles,
@@ -148,9 +149,188 @@ export const TimelinePanel: React.FC = () => {
 
   const durTotal = Math.max(0.2, totalDuration);
   const playPct = Math.max(0, Math.min(100, (playhead / durTotal) * 100));
-  const timelineMinPx = Math.max(300, Math.round(durTotal * 46));
+
+  const ZOOM_MIN = 6;
+  const ZOOM_MAX = 200;
+  const [pxPerSec, setPxPerSec] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('royalcut_timeline_zoom_v1'));
+      return Number.isFinite(v) && v >= ZOOM_MIN && v <= ZOOM_MAX ? v : 46;
+    } catch {
+      return 46;
+    }
+  });
+  const pxPerSecRef = useRef(pxPerSec);
+  pxPerSecRef.current = pxPerSec;
+  const pendingAnchorRef = useRef<{ time: number; ax: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('royalcut_timeline_zoom_v1', String(pxPerSec));
+    } catch {}
+  }, [pxPerSec]);
+
+  useLayoutEffect(() => {
+    const el = trackScrollRef.current;
+    const p = pendingAnchorRef.current;
+    if (el && p) {
+      el.scrollLeft = Math.max(0, p.time * pxPerSec - p.ax);
+      pendingAnchorRef.current = null;
+    }
+  }, [pxPerSec]);
+
+  const zoomTo = useCallback((next: number, anchorClientX?: number) => {
+    const el = trackScrollRef.current;
+    const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next)));
+    if (!el) {
+      setPxPerSec(clamped);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const ax = (anchorClientX ?? rect.left + el.clientWidth / 2) - rect.left;
+    const time = (el.scrollLeft + ax) / pxPerSecRef.current;
+    pendingAnchorRef.current = { time, ax };
+    setPxPerSec(clamped);
+  }, []);
+
+  useEffect(() => {
+    let pinch: { dist: number; start: number; ax: number; time: number } | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const insideTimeline = (clientX: number, clientY: number) => {
+      const el = trackScrollRef.current;
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return clientX >= r.left && clientX <= r.right && clientY >= r.top - 12 && clientY <= r.bottom + 12;
+    };
+    // Window-level so a pinch still works when one finger lands just outside the lane area.
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) {
+        pinch = null;
+        return;
+      }
+      const el = trackScrollRef.current;
+      if (!el) return;
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const midX = (t0.clientX + t1.clientX) / 2;
+      const midY = (t0.clientY + t1.clientY) / 2;
+      if (!insideTimeline(midX, midY) && !insideTimeline(t0.clientX, t0.clientY) && !insideTimeline(t1.clientX, t1.clientY)) {
+        pinch = null;
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const ax = midX - rect.left;
+      pinch = {
+        dist: Math.max(1, dist(e.touches)),
+        start: pxPerSecRef.current,
+        ax,
+        time: (el.scrollLeft + ax) / pxPerSecRef.current,
+      };
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const ratio = dist(e.touches) / pinch.dist;
+      const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(pinch.start * ratio)));
+      if (next === pxPerSecRef.current) return;
+      pendingAnchorRef.current = { time: pinch.time, ax: pinch.ax };
+      setPxPerSec(next);
+    };
+    const onEnd = () => {
+      pinch = null;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      const el = trackScrollRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+      e.preventDefault();
+      zoomTo(pxPerSecRef.current * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX);
+    };
+    window.addEventListener('touchstart', onStart, { passive: true });
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('touchstart', onStart);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, [zoomTo]);
+
+  const timelineMinPx = Math.max(300, Math.round(durTotal * pxPerSec));
 
   const scrubbingRef = useRef(false);
+  const activePointersRef = useRef(0);
+  const trimRef = useRef<{
+    id: string;
+    startX: number;
+    startDur: number;
+    inPt: number;
+    speed: number;
+    maxDur: number;
+    active: boolean;
+  } | null>(null);
+
+  const beginClipTrim = (e: React.PointerEvent<HTMLSpanElement>, tr: Track, dur: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setSelectedTransitionId(null);
+    setPasteTargetId(null);
+    setSelectedTrackId(tr.id);
+    saveUndoCheckpoint();
+    const meta = tr.asset ? assetMetaMap.get(tr.asset) : undefined;
+    const speed = Math.max(0.25, Math.min(4, Number(tr.speed) || 1));
+    const inPt = Number(tr.in) || 0;
+    const maxDur =
+      tr.type === 'video'
+        ? Math.max(0.2, ((meta?.duration || 600) - inPt) / speed)
+        : 60;
+    trimRef.current = {
+      id: tr.id,
+      startX: e.clientX,
+      startDur: dur,
+      inPt,
+      speed,
+      maxDur,
+      active: true,
+    };
+  };
+
+  const moveClipTrim = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const t = trimRef.current;
+    if (!t || !t.active) return;
+    e.preventDefault();
+    const next = Math.max(0.2, Math.min(t.maxDur, t.startDur + (e.clientX - t.startX) / pxPerSecRef.current));
+    updateProject((d) => {
+      const target = d.tracks.find((x) => x.id === t.id);
+      if (!target) return;
+      if (target.type === 'video') {
+        target.out = Number((t.inPt + next * t.speed).toFixed(2));
+        target.duration = Number(next.toFixed(2));
+      } else {
+        target.duration = Number(next.toFixed(2));
+      }
+    }, false);
+  };
+
+  const endClipTrim = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const t = trimRef.current;
+    if (!t) return;
+    t.active = false;
+    trimRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
 
   const seekFromClientX = (clientX: number, el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
@@ -159,6 +339,7 @@ export const TimelinePanel: React.FC = () => {
   };
 
   const onRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current > 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     scrubbingRef.current = true;
@@ -166,6 +347,7 @@ export const TimelinePanel: React.FC = () => {
   };
 
   const onRulerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current > 1) return;
     if (scrubbingRef.current) seekFromClientX(e.clientX, e.currentTarget);
   };
 
@@ -255,7 +437,7 @@ export const TimelinePanel: React.FC = () => {
               }`}
             >
               <AtSign className="w-3 h-3" />
-              <span>{isCutPinned(transTrack.id) ? 'Pinned' : 'Ref AI'}</span>
+              <span>{isCutPinned(transTrack.id) ? 'Pinned' : 'Pin for AI'}</span>
             </button>
 
             <button
@@ -335,7 +517,7 @@ export const TimelinePanel: React.FC = () => {
               }`}
             >
               <AtSign className="w-3.5 h-3.5" />
-              <span className="text-[9px]">{isClipPinned(selectedTrack.id) ? 'Pinned' : 'Ref AI'}</span>
+              <span className="text-[9px]">{isClipPinned(selectedTrack.id) ? 'Pinned' : 'Pin for AI'}</span>
             </button>
 
             <button
@@ -475,14 +657,27 @@ export const TimelinePanel: React.FC = () => {
                 <Film className="w-4 h-4" />
               </button>
               {audioLabel && (
-                <div className="h-5 flex items-center justify-center text-zinc-400">
+                <div className="h-5 flex items-center justify-center text-zinc-500">
                   <Volume2 className="w-3.5 h-3.5" />
                 </div>
               )}
             </div>
 
             {/* Horizontally Scrollable Multi-Lane Timeline Grid */}
-            <div ref={trackScrollRef} className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
+            <div
+              ref={trackScrollRef}
+              onPointerDown={() => {
+                activePointersRef.current += 1;
+              }}
+              onPointerUp={() => {
+                activePointersRef.current = Math.max(0, activePointersRef.current - 1);
+              }}
+              onPointerCancel={() => {
+                activePointersRef.current = Math.max(0, activePointersRef.current - 1);
+              }}
+              style={{ touchAction: 'pan-x', overscrollBehaviorX: 'contain' }}
+              className="flex-1 min-w-0 overflow-x-auto no-scrollbar"
+            >
               <div className="relative w-full" style={{ minWidth: `${timelineMinPx}px` }}>
                 {/* Playhead Needle */}
                 <div
@@ -514,7 +709,7 @@ export const TimelinePanel: React.FC = () => {
                             ? 'translateX(calc(-100% - 4px))'
                             : 'translateX(-50%)',
                       }}
-                      className="absolute top-0.5 font-mono-tabular text-[9px] text-zinc-400 dark:text-zinc-500 whitespace-nowrap"
+                      className="absolute top-0.5 font-mono-tabular text-[9px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap"
                     >
                       {mk.label}
                     </span>
@@ -529,7 +724,7 @@ export const TimelinePanel: React.FC = () => {
                     className={`w-full h-full rounded-lg px-2.5 flex items-center justify-between text-[11px] transition-colors ${
                       audioLabel
                         ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium'
-                        : 'bg-zinc-200/60 dark:bg-zinc-800/55 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        : 'bg-zinc-200/60 dark:bg-zinc-800/55 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >
                     <span className="truncate">{audioLabel || 'Tap to add music or voiceover'}</span>
@@ -547,7 +742,7 @@ export const TimelinePanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openEditorPanel('text')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
                     >
                       Tap to add subtitle
                     </button>
@@ -583,7 +778,7 @@ export const TimelinePanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openEditorPanel('overlay')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
                     >
                       Tap to add sticker / Overlay
                     </button>
@@ -745,6 +940,23 @@ export const TimelinePanel: React.FC = () => {
                                   {sp.dur.toFixed(1)}s
                                 </span>
                               </div>
+                              <span
+                                role="slider"
+                                aria-label={`Adjust end of clip ${i + 1}`}
+                                aria-valuemin={0.2}
+                                aria-valuemax={60}
+                                aria-valuenow={Math.round(sp.dur * 10) / 10}
+                                onPointerDown={(e) => beginClipTrim(e, tr, sp.dur)}
+                                onPointerMove={moveClipTrim}
+                                onPointerUp={endClipTrim}
+                                onPointerCancel={endClipTrim}
+                                className="absolute right-0 top-0 bottom-0 z-20 w-6 cursor-ew-resize touch-none flex items-center justify-end"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="mr-0.5 h-7 w-1 rounded-full bg-white/80 ring-1 ring-black/25 shadow-sm"
+                                />
+                              </span>
                             </button>
                           </React.Fragment>
                         );
@@ -833,7 +1045,7 @@ export const TimelinePanel: React.FC = () => {
                     <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                       {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
                     </div>
-                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono-tabular">
+                    <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate font-mono-tabular">
                       {metaParts.join(' · ')}
                     </div>
                   </div>
@@ -875,7 +1087,7 @@ export const TimelinePanel: React.FC = () => {
       {/* Stacked AI References (when pinned from clips/images/cuts) */}
       {aiRefs.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
-          <span className="text-zinc-400 shrink-0">Refs:</span>
+          <span className="text-zinc-500 shrink-0">Refs:</span>
           {aiRefs.map((ref) => (
             <span
               key={ref.id}
@@ -895,7 +1107,7 @@ export const TimelinePanel: React.FC = () => {
           <button
             type="button"
             onClick={clearAiRefs}
-            className="text-[10px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 whitespace-nowrap shrink-0 ml-1"
+            className="text-[10px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200 whitespace-nowrap shrink-0 ml-1"
           >
             Clear
           </button>
@@ -915,7 +1127,7 @@ export const TimelinePanel: React.FC = () => {
                 ? `Ask AI about ${aiRefs.map((r) => r.label).join(' + ')}…`
                 : 'Ask AI to edit (e.g. warm look, smooth fade)…'
             }
-            className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+            className="flex-1 min-w-0 h-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
           />
         </div>
         <button
@@ -940,7 +1152,7 @@ export const TimelinePanel: React.FC = () => {
       </form>
 
       {/* Auto-scan + View Toggle + Clear (Single subtle line) */}
-      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-300 px-0.5">
         <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap">
           {layoutReport.warnings.length > 0 ? (
             <span className="text-amber-600 dark:text-amber-400 font-medium">
@@ -948,7 +1160,7 @@ export const TimelinePanel: React.FC = () => {
             </span>
           ) : project.tracks.length > 0 ? (
             <span>
-              Auto-scan · Safe text: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
+              Layout check · Text fits at: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
             </span>
           ) : (
             <span>Tap + on track or use tools below</span>
@@ -959,7 +1171,7 @@ export const TimelinePanel: React.FC = () => {
           <button
             type="button"
             onClick={() => setViewMode((v) => (v === 'tracks' ? 'list' : 'tracks'))}
-            className="inline-flex items-center gap-1 text-[11px] font-medium hover:text-zinc-900 dark:hover:text-zinc-200"
+            className="inline-flex items-center gap-1 min-h-[28px] px-1 -mx-1 rounded-md text-[11px] font-medium hover:text-zinc-900 dark:hover:text-zinc-200"
           >
             <List className="w-3 h-3" />
             <span>{viewMode === 'tracks' ? 'List' : 'Tracks'}</span>
@@ -970,7 +1182,7 @@ export const TimelinePanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="text-[11px] font-medium text-zinc-400 hover:text-red-500"
+                className="text-[11px] font-medium text-zinc-500 hover:text-red-500"
               >
                 Clear
               </button>
@@ -991,7 +1203,7 @@ export const TimelinePanel: React.FC = () => {
                 >
                   Confirm
                 </button>
-                <button type="button" onClick={() => setConfirmReset(false)} className="text-zinc-400">
+                <button type="button" onClick={() => setConfirmReset(false)} className="text-zinc-500">
                   Cancel
                 </button>
               </span>

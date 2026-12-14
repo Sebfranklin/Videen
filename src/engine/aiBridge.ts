@@ -17,7 +17,7 @@ import type {
 import { ANIM_PRESETS, RATIOS, computeTimeline, emptyProject } from './renderer';
 import { checkUnsafeFxCode, disabledCustomFx } from './sandboxFx';
 
-export const FULL_SKILL = `# RoyalCut AI Skill
+export const FULL_SKILL = `# Videen AI Skill
 You edit a mobile video project by returning JSON. You cannot see the video directly, only the scanned spatial layout, white-space map, and project data. Never claim you watched or viewed it.
 
 ## Strict Spatial & Responsive Rules
@@ -92,7 +92,48 @@ export function buildSystemSkillPrompt(skills: SkillDoc[] = []): string {
   return `${FULL_SKILL}${customBlock}`;
 }
 
+export const TOKENHARBOR_BASE_URL = 'https://tokenharbor.ai/v1';
+
+// Model slugs the account's key can actually call today. The `:free` routes are
+// listed by TokenHarbor but the account's free allowance is spent until
+// 2026-12-20, so the app ships the base slugs that answer now.
+export const AI_MODELS: Array<{ id: string; label: string; vision?: boolean }> = [
+  { id: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash 1017', vision: true },
+  { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', vision: true },
+  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash' },
+  { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash', vision: true },
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna', vision: true },
+  { id: 'gpt-6-luna-fast', label: 'GPT-6 Luna Fast', vision: true },
+  { id: 'qwen3.8-flash', label: 'Qwen 3.8 Flash' },
+  { id: 'mimo-v2.6-flash', label: 'MiMo v2.6 Flash', vision: true },
+  { id: 'mimo-v2.5', label: 'MiMo v2.5', vision: true },
+  { id: 'minimax-m3.1-flash', label: 'MiniMax M3.1 Flash', vision: true },
+  { id: 'claude-haiku-5.5', label: 'Claude Haiku 5.5', vision: true },
+  { id: 'muse-ember', label: 'Muse Ember', vision: true },
+];
+export const AI_MODEL_IDS: string[] = AI_MODELS.map((m) => m.id);
+export const aiModelSupportsVision = (id?: string | null): boolean =>
+  AI_MODELS.find((m) => m.id === id)?.vision !== false;
+
+export const TOKENHARBOR_FREE_MODELS = [
+  'deepseek-v4.1-flash:free',
+  'deepseek-v4-flash:free',
+  'mimo-v2.6-flash:free',
+  'mimo-v2.5:free',
+  'muse-ember-1.1:free',
+];
+export const DEFAULT_AI_MODEL = AI_MODEL_IDS[0];
+export const isFreeModelId = (id: string): boolean => /:free$/i.test((id || '').trim());
+export const isTokenHarborUrl = (baseUrl: string): boolean => {
+  try {
+    return new URL(normBaseUrl(baseUrl)).hostname.endsWith('tokenharbor.ai');
+  } catch {
+    return false;
+  }
+};
+
 export const PROVIDER_PRESETS: Array<[string, string]> = [
+  ['Token Harbor', TOKENHARBOR_BASE_URL],
   ['OpenAI', 'https://api.openai.com/v1'],
   ['Groq', 'https://api.groq.com/openai/v1'],
   ['OpenRouter', 'https://openrouter.ai/api/v1'],
@@ -104,6 +145,7 @@ export const PROVIDER_PRESETS: Array<[string, string]> = [
 ];
 
 export const PRESET_SUGGESTED_MODELS: Record<string, string[]> = {
+  [TOKENHARBOR_BASE_URL]: AI_MODEL_IDS,
   'https://api.openai.com/v1': ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini'],
   'https://api.groq.com/openai/v1': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b'],
   'https://openrouter.ai/api/v1': ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat'],

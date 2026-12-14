@@ -700,8 +700,8 @@ export class TinyWebMMuxer {
       0x1549a966,
       el(0x2ad7b1, ui(1e6)),
       el(0x4489, f64(Math.max(100, this.maxMs))),
-      el(0x4d80, ascB('RoyalCut')),
-      el(0x5741, ascB('RoyalCut'))
+      el(0x4d80, ascB('Videen')),
+      el(0x5741, ascB('Videen'))
     );
     const te = [
       el(

@@ -271,12 +271,12 @@ export const ExportPanel: React.FC = () => {
               downloadFile(new Blob([FULL_SKILL], { type: 'text/markdown' }), 'SKILL.md');
               notify('Downloaded SKILL.md');
             }}
-            data-help-title="Download AI Spec"
+            data-help-title="Download AI brief"
             data-help-desc="Downloads the technical guide if you want an external AI assistant to write edit instructions."
             className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
           >
             <FileCode className="w-3.5 h-3.5 text-zinc-500" />
-            <span>AI Spec</span>
+            <span>AI Brief</span>
           </button>
         </div>
       </section>

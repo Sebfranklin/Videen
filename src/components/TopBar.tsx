@@ -102,7 +102,7 @@ export const TopBar: React.FC = () => {
           onClick={() => setActiveModal('rename')}
           data-help-title="Project Name"
           data-help-desc="Tap here anytime to rename your video project."
-          className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-500 truncate max-w-[110px] sm:max-w-[180px] px-1 transition-colors"
+          className="min-h-[28px] inline-flex items-center text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-500 truncate max-w-[110px] sm:max-w-[180px] px-1 transition-colors"
         >
           {project.meta.title || 'Untitled'}
         </button>
@@ -281,7 +281,7 @@ export const TopBar: React.FC = () => {
                     setMenuOpen(false);
                     if (isInstallable) {
                       const ok = await install();
-                      if (ok) notify('Installed RoyalCut Studio');
+                      if (ok) notify('Installed Videen');
                     } else {
                       setActiveModal('iosInstall');
                     }

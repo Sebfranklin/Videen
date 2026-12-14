@@ -15,7 +15,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={async () => {
           const ok = await install();
-          if (ok) notify('Installed RoyalCut Studio');
+          if (ok) notify('Installed Videen');
         }}
         className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-blue-500/40 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
         title="Install app on your device"

@@ -76,8 +76,17 @@ const EditorShell: React.FC = () => {
   const isSplitViewport = useIsSplitViewport();
   const layoutMode: StageLayoutMode = isSplitViewport ? 'split' : 'stacked';
   const showInspector = Boolean(inspectorOpen && selectedTrackId);
+  useEffect(() => {
+    if (!showInspector || isSplitViewport) return;
+    const raf = requestAnimationFrame(() => {
+      mobileInspectorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [showInspector, isSplitViewport, selectedTrackId]);
+
 
   const mainRef = useRef<HTMLElement | null>(null);
+  const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
   const [splitX, setSplitX] = useState<number>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || '{}');
@@ -343,7 +352,7 @@ const EditorShell: React.FC = () => {
                 <ArrowLeft className="w-4 h-4" />
                 <span>Timeline</span>
               </button>
-              <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 truncate">
+              <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 truncate">
                 {subPanelLabel[editorPanel] || ''}
               </span>
             </div>
@@ -358,7 +367,9 @@ const EditorShell: React.FC = () => {
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
                 <TimelinePanel />
-                <ClipInspector />
+                <div ref={mobileInspectorRef}>
+                  <ClipInspector />
+                </div>
               </div>
             )
           ) : (
