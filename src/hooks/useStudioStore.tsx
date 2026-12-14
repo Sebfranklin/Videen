@@ -14,7 +14,9 @@ import {
   AspectRatio,
   AssetMeta,
   ByokConfig,
+  CustomAnimDef,
   CustomFxDef,
+  CustomTransDef,
   EditorPanel,
   FocusSpan,
   PickerMode,
@@ -33,9 +35,12 @@ import {
   aiModelSupportsVision,
   TOKENHARBOR_BASE_URL,
   ProjectLayoutReport,
+  adaptProjectToRatio,
   analyzeProjectLayout,
   applyAiOps,
+  applyTweakParamToProject,
   buildCompactBrief,
+  buildSamplePreviewProject,
   buildSystemSkillPrompt,
   callServerAI,
   fetchProviderModels,
@@ -64,12 +69,21 @@ import {
   emptyProject,
   getTrackDuration,
 } from '../engine/renderer';
-import { DEFAULT_VAULT, checkUnsafeFxCode, disabledCustomFx } from '../engine/sandboxFx';
+import {
+  DEFAULT_ANIM_VAULT,
+  DEFAULT_TRANS_VAULT,
+  DEFAULT_VAULT,
+  checkUnsafeFxCode,
+  disabledCustomFx,
+} from '../engine/sandboxFx';
 
 const LS = {
   P: 'royalcut_project_v2',
   PROJECTS: 'royalcut_projects_v1',
   V: 'royalcut_vault_v2',
+  ANIM_VAULT: 'royalcut_anim_vault_v1',
+  TRANS_VAULT: 'royalcut_trans_vault_v1',
+  REVIEW_MODE: 'royalcut_review_mode_v1',
   K: 'royalcut_byok_v2',
   B: 'royalcut_blocks_v2',
   C: 'royalcut_chat_v3',
@@ -79,7 +93,7 @@ const LS = {
   SKILLS: 'royalcut_skills_v1',
 };
 
-export type InspectorTab = 'basics' | 'color' | 'motion' | 'fx';
+export type InspectorTab = 'basics' | 'audio' | 'color' | 'motion' | 'fx';
 export type AiSubTab = 'chat' | 'skills' | 'provider';
 export type ModalKind =
   | null
@@ -138,6 +152,9 @@ interface StudioContextValue {
   canGoForward: boolean;
 
   fxVault: Record<string, CustomFxDef>;
+  animVault: Record<string, CustomAnimDef>;
+  transVault: Record<string, CustomTransDef>;
+  reviewBeforeApply: boolean;
   assets: AssetMeta[];
   assetMetaMap: Map<string, AssetMeta>;
   audioBufferCache: Map<string, AudioBuffer>;
@@ -220,6 +237,7 @@ interface StudioContextValue {
 
   updateProject: (updater: (draft: Project) => void, recordUndo?: boolean) => void;
   replaceProject: (next: Project, recordUndo?: boolean) => void;
+  adaptActiveRatio: (targetRatio: AspectRatio, smartFit?: boolean) => void;
   saveUndoCheckpoint: () => void;
   undo: () => void;
   redo: () => void;
@@ -227,10 +245,25 @@ interface StudioContextValue {
   togglePlay: (force?: boolean) => void;
   previewScene: (start: number, end: number) => void;
   renderFrameNow: (t?: number) => Promise<void>;
+  renderCanvasAt: (
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    t: number,
+    override?: {
+      project?: Project;
+      fxVault?: Record<string, CustomFxDef>;
+      animVault?: Record<string, CustomAnimDef>;
+      transVault?: Record<string, CustomTransDef>;
+      pausedPreview?: boolean;
+    }
+  ) => Promise<void>;
 
   importFilesToLibrary: (files: FileList | File[]) => Promise<AssetMeta[]>;
   handleUploadedFiles: (files: FileList | File[]) => Promise<AssetMeta[]>;
   pickAudioSlot: (slot: 'voice' | 'bgm', file: File) => Promise<void>;
+  attachAudioAsset: (slot: 'voice' | 'bgm', asset: AssetMeta) => void;
+  saveAudioBlobToSlot: (slot: 'voice' | 'bgm', blob: Blob, name: string) => Promise<void>;
   addBlankCard: () => void;
   splitAtPlayhead: () => void;
   duplicateTrack: (id: string) => void;
@@ -255,15 +288,27 @@ interface StudioContextValue {
   resetDefaultSkills: () => void;
 
   setByok: (next: ByokConfig) => void;
+  setReviewBeforeApply: (v: boolean) => void;
   fetchModels: (overrideBase?: string, overrideKey?: string) => Promise<string[]>;
-  sendAiPrompt: (text: string, imageDataUrl?: string | null) => Promise<void>;
+  sendAiPrompt: (
+    text: string,
+    imageDataUrl?: string | null,
+    opts?: { refs?: AiReference[]; replaceErrorId?: string }
+  ) => Promise<void>;
   attachFilesToChat: (files: FileList | File[], note?: string) => Promise<void>;
-  applyAiJsonText: (raw: string) => boolean;
+  applyAiJsonText: (raw: string, existingEntryId?: string, opts?: { forceApply?: boolean }) => boolean;
+  tweakProposalParam: (entryId: string, paramKey: string, value: number) => void;
+  commitAiProposal: (entryId: string, saveVaultOnly?: boolean) => void;
+  dismissAiProposal: (entryId: string) => void;
   renderEntryVideo: (entryId: string) => Promise<void>;
   jumpToClipEdit: (focusSpan: FocusSpan) => void;
   clearChat: () => void;
   saveCustomFx: (id: string, params: Record<string, number>, code: string) => void;
   deleteCustomFx: (id: string) => void;
+  saveCustomAnim: (id: string, def: CustomAnimDef) => void;
+  deleteCustomAnim: (id: string) => void;
+  saveCustomTrans: (id: string, def: CustomTransDef) => void;
+  deleteCustomTrans: (id: string) => void;
   resetDisabledCustomFx: () => void;
   saveReusableBlock: (name: string, text: string) => void;
   deleteReusableBlock: (index: number) => void;
@@ -279,6 +324,28 @@ interface StudioContextValue {
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
+
+function pickShowcaseTime(proj: Project, span: FocusSpan): number {
+  const s = Math.max(0, span.start);
+  const e = Math.max(s + 0.2, span.end);
+  const ovInside = (proj.overlays || []).find((o) => {
+    const os = o.start ?? 0;
+    const oe = o.end ?? 9999;
+    return oe > s + 0.05 && os < e - 0.05;
+  });
+  if (ovInside) {
+    const os = ovInside.start ?? 0;
+    const oe = ovInside.end ?? e;
+    const target = Math.max(s + 0.35, os + 0.25);
+    return Math.min(Math.max(s + 0.05, Math.min(e, oe) - 0.06), target);
+  }
+  const capInside = (proj.captions?.items || []).find((c) => c.end > s + 0.05 && c.start < e - 0.05);
+  if (capInside) {
+    const target = Math.max(s + 0.3, capInside.start + 0.2);
+    return Math.min(Math.max(s + 0.05, Math.min(e, capInside.end) - 0.05), target);
+  }
+  return Math.min(e - 0.06, s + Math.min(0.42, (e - s) * 0.28));
+}
 
 function isLegacyStarterTemplate(p: Project | null | undefined): boolean {
   if (!p?.tracks || p.tracks.length !== 3) return false;
@@ -454,6 +521,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return r ? { ...DEFAULT_VAULT, ...JSON.parse(r) } : structuredClone(DEFAULT_VAULT);
     } catch {
       return structuredClone(DEFAULT_VAULT);
+    }
+  });
+
+  const [animVault, setAnimVault] = useState<Record<string, CustomAnimDef>>(() => {
+    try {
+      const r = localStorage.getItem(LS.ANIM_VAULT);
+      return r ? { ...DEFAULT_ANIM_VAULT, ...JSON.parse(r) } : structuredClone(DEFAULT_ANIM_VAULT);
+    } catch {
+      return structuredClone(DEFAULT_ANIM_VAULT);
+    }
+  });
+
+  const [transVault, setTransVault] = useState<Record<string, CustomTransDef>>(() => {
+    try {
+      const r = localStorage.getItem(LS.TRANS_VAULT);
+      return r ? { ...DEFAULT_TRANS_VAULT, ...JSON.parse(r) } : structuredClone(DEFAULT_TRANS_VAULT);
+    } catch {
+      return structuredClone(DEFAULT_TRANS_VAULT);
+    }
+  });
+
+  const [reviewBeforeApply, setReviewBeforeApplyState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LS.REVIEW_MODE) === '1';
+    } catch {
+      return false;
     }
   });
 
@@ -676,15 +769,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const poolARef = useRef<HTMLVideoElement | null>(null);
   const poolBRef = useRef<HTMLVideoElement | null>(null);
   const expVidRef = useRef<HTMLVideoElement | null>(null);
+  const chatVidRef = useRef<HTMLVideoElement | null>(null);
   const poolMapRef = useRef<WeakMap<HTMLVideoElement, string>>(new WeakMap());
   const previewBusyRef = useRef(false);
   const pendingRenderRef = useRef<number | null>(null);
   const renderFrameNowRef = useRef<(t?: number) => void>(() => {});
   const rafIdRef = useRef<number | null>(null);
   const playAnchorRef = useRef(0);
+  const wallAnchorRef = useRef(0);
+  const audioClockStartRef = useRef(0);
   const previewTimerRef = useRef<number | null>(null);
   const fxVaultRef = useRef(fxVault);
   fxVaultRef.current = fxVault;
+  const animVaultRef = useRef(animVault);
+  animVaultRef.current = animVault;
+  const transVaultRef = useRef(transVault);
+  transVaultRef.current = transVault;
+  const reviewBeforeApplyRef = useRef(reviewBeforeApply);
+  reviewBeforeApplyRef.current = reviewBeforeApply;
 
   // Initialize hidden video elements for preview pooling & exact export seeking
   useEffect(() => {
@@ -703,10 +805,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     poolARef.current = mkVid();
     poolBRef.current = mkVid();
     expVidRef.current = mkVid();
+    chatVidRef.current = mkVid();
     return () => {
       poolARef.current?.remove();
       poolBRef.current?.remove();
       expVidRef.current?.remove();
+      chatVidRef.current?.remove();
     };
   }, []);
 
@@ -784,6 +888,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(LS.V, JSON.stringify(fxVault));
     } catch {}
   }, [fxVault]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS.ANIM_VAULT, JSON.stringify(animVault));
+    } catch {}
+  }, [animVault]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS.TRANS_VAULT, JSON.stringify(transVault));
+    } catch {}
+  }, [transVault]);
+
+  const setReviewBeforeApply = useCallback((v: boolean) => {
+    setReviewBeforeApplyState(v);
+    reviewBeforeApplyRef.current = v;
+    try {
+      localStorage.setItem(LS.REVIEW_MODE, v ? '1' : '0');
+    } catch {}
+  }, []);
 
   useEffect(() => {
     try {
@@ -931,7 +1055,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!canvas) return;
       const t = tOverride ?? playheadRef.current;
       if (previewBusyRef.current) {
-        if (!playingRef.current) pendingRenderRef.current = t;
+        pendingRenderRef.current = t;
         return;
       }
       const proj = projectRef.current;
@@ -957,7 +1081,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           null,
           -1,
           notify,
-          !playingRef.current
+          !playingRef.current,
+          animVaultRef.current,
+          transVaultRef.current
         );
         setPlayingTrackIndex(curIndex);
         if (showSafeZone) {
@@ -985,9 +1111,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } finally {
         previewBusyRef.current = false;
         const queued = pendingRenderRef.current;
-        if (queued !== null && !playingRef.current) {
+        if (queued !== null) {
           pendingRenderRef.current = null;
-          queueMicrotask(() => renderFrameNowRef.current(queued));
+          queueMicrotask(() => renderFrameNowRef.current(playingRef.current ? playheadRef.current : queued));
         }
       }
     },
@@ -996,16 +1122,82 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   renderFrameNowRef.current = renderFrameNow;
 
+  const getChatDrawable = useCallback((tr: Track, lt: number) => {
+    if (!tr.asset) return null;
+    const m = assetMetaMapRef.current.get(tr.asset);
+    if (!m) return null;
+    if (tr.type === 'image') {
+      const b = previewBitmapCacheRef.current.get(tr.asset);
+      return b ? { el: b, w: b.width, h: b.height } : null;
+    }
+    const el = chatVidRef.current;
+    if (!el) return null;
+    const u = videoUrlCacheRef.current.get(tr.asset);
+    if (u && poolMapRef.current.get(el) !== tr.asset) {
+      poolMapRef.current.set(el, tr.asset);
+      el.src = u;
+      try {
+        el.load();
+      } catch {}
+    }
+    if (!el.src || el.readyState < 2) return null;
+    const tgt = Math.max(0, (tr.in || 0) + lt * (tr.speed || 1));
+    if (Math.abs((el.currentTime || 0) - tgt) > 0.08) {
+      try {
+        el.currentTime = tgt;
+      } catch {}
+    }
+    return { el, w: m.width || el.videoWidth || 720, h: m.height || el.videoHeight || 1280 };
+  }, []);
+
+  const renderCanvasAt = useCallback(
+    async (
+      ctx: CanvasRenderingContext2D,
+      w: number,
+      h: number,
+      t: number,
+      override?: {
+        project?: Project;
+        fxVault?: Record<string, CustomFxDef>;
+        animVault?: Record<string, CustomAnimDef>;
+        transVault?: Record<string, CustomTransDef>;
+        pausedPreview?: boolean;
+      }
+    ) => {
+      const targetProj = override?.project || projectRef.current;
+      const targetFx = override?.fxVault || fxVaultRef.current;
+      const targetAnim = override?.animVault || animVaultRef.current;
+      const targetTrans = override?.transVault || transVaultRef.current;
+      await drawSceneFrame(
+        ctx,
+        targetProj,
+        targetFx,
+        w,
+        h,
+        t,
+        Math.floor(t * (targetProj.meta.fps || 30)),
+        getChatDrawable,
+        null,
+        -1,
+        undefined,
+        Boolean(override?.pausedPreview),
+        targetAnim,
+        targetTrans
+      );
+    },
+    [getChatDrawable]
+  );
+
   useEffect(() => {
     if (screen !== 'editor') return;
+    renderFrameNow(playheadRef.current);
     if (!playingRef.current) {
-      renderFrameNow(playheadRef.current);
       const t = window.setTimeout(() => {
         if (!playingRef.current) renderFrameNowRef.current(playheadRef.current);
       }, 140);
       return () => window.clearTimeout(t);
     }
-  }, [project, assets, showSafeZone, dragYMode, screen, renderFrameNow]);
+  }, [project, assets, fxVault, animVault, transVault, showSafeZone, dragYMode, screen, renderFrameNow]);
 
   const togglePlay = useCallback(
     (force?: boolean) => {
@@ -1019,19 +1211,41 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           playheadRef.current = 0;
           setPlayhead(0);
         }
+        const startWall = performance.now() / 1000;
+        wallAnchorRef.current = startWall - playheadRef.current;
+
         const ctx = getAudioCtx();
-        if (ctx.state === 'suspended') ctx.resume();
+        audioClockStartRef.current = ctx.currentTime;
         playAnchorRef.current = ctx.currentTime - playheadRef.current;
-        scheduleLiveAudio(projectRef.current, curSpans, total, audioBufferCacheRef.current, playheadRef.current);
+        if (ctx.state === 'suspended') {
+          ctx
+            .resume()
+            .then(() => {
+              if (!playingRef.current) return;
+              audioClockStartRef.current = ctx.currentTime;
+              playAnchorRef.current = ctx.currentTime - playheadRef.current;
+              const s = computeTimeline(projectRef.current);
+              scheduleLiveAudio(projectRef.current, s.spans, s.total, audioBufferCacheRef.current, playheadRef.current);
+            })
+            .catch(() => {});
+        } else {
+          scheduleLiveAudio(projectRef.current, curSpans, total, audioBufferCacheRef.current, playheadRef.current);
+        }
 
         const step = () => {
           if (!playingRef.current) return;
           const nowTotal = computeTimeline(projectRef.current).total;
-          const nextT = ctx.currentTime - playAnchorRef.current;
+          const useAudioClock = ctx.state === 'running' && ctx.currentTime > audioClockStartRef.current + 0.002;
+          const nextT = useAudioClock
+            ? ctx.currentTime - playAnchorRef.current
+            : performance.now() / 1000 - wallAnchorRef.current;
+
           if (nextT >= nowTotal) {
             if (loopRef.current) {
               playheadRef.current = 0;
               setPlayhead(0);
+              wallAnchorRef.current = performance.now() / 1000;
+              audioClockStartRef.current = ctx.currentTime;
               playAnchorRef.current = ctx.currentTime;
               const s = computeTimeline(projectRef.current);
               scheduleLiveAudio(projectRef.current, s.spans, s.total, audioBufferCacheRef.current, 0);
@@ -1474,8 +1688,34 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       for (const a of selected) {
         if (a.type === 'audio') {
-          if (!next.audio.voice) next.audio.voice = { asset: a.id, vol: 1, offset: 0, fade: 0.08 };
-          else next.audio.bgm = { asset: a.id, vol: 0.2, duck: true, loop: true };
+          if (!next.audio.voice) {
+            next.audio.voice = {
+              asset: a.id,
+              vol: 1,
+              offset: 0,
+              fade: 0.08,
+              fadeIn: 0.08,
+              fadeOut: 0.12,
+              in: 0,
+              out: Number((a.duration || 10).toFixed(2)),
+              speed: 1,
+              muted: false,
+            };
+          } else {
+            next.audio.bgm = {
+              asset: a.id,
+              vol: 0.2,
+              duck: true,
+              loop: true,
+              offset: 0,
+              fadeIn: 0.25,
+              fadeOut: 0.8,
+              in: 0,
+              out: Number((a.duration || 30).toFixed(2)),
+              speed: 1,
+              muted: false,
+            };
+          }
         } else {
           const tr = buildTrackFromAsset(a, next.tracks.length > 0, true);
           if (tr) next.tracks.push(tr);
@@ -1578,14 +1818,54 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushUndoSnapshot]
   );
 
+  const adaptActiveRatio = useCallback(
+    (targetRatio: AspectRatio, smartFit = true) => {
+      const prev = projectRef.current;
+      if (prev.meta.ratio === targetRatio) return;
+      const adapted = adaptProjectToRatio(prev, targetRatio, assetMetaMapRef.current, {
+        fromRatio: prev.meta.ratio,
+        smartFit,
+      });
+      replaceProject(adapted, true);
+      notify(`Adapted layout & framing for ${targetRatio}`);
+    },
+    [notify, replaceProject]
+  );
+
   const appendAssetsToActiveProject = useCallback(
     (selected: AssetMeta[], closePickerViaBack = true) => {
       if (!selected.length) return;
       updateProject((d) => {
         for (const a of selected) {
           if (a.type === 'audio') {
-            if (!d.audio.voice) d.audio.voice = { asset: a.id, vol: 1, offset: 0, fade: 0.08 };
-            else d.audio.bgm = { asset: a.id, vol: 0.2, duck: true, loop: true };
+            if (!d.audio.voice) {
+              d.audio.voice = {
+                asset: a.id,
+                vol: 1,
+                offset: 0,
+                fade: 0.08,
+                fadeIn: 0.08,
+                fadeOut: 0.12,
+                in: 0,
+                out: Number((a.duration || 10).toFixed(2)),
+                speed: 1,
+                muted: false,
+              };
+            } else {
+              d.audio.bgm = {
+                asset: a.id,
+                vol: 0.2,
+                duck: true,
+                loop: true,
+                offset: 0,
+                fadeIn: 0.25,
+                fadeOut: 0.8,
+                in: 0,
+                out: Number((a.duration || 30).toFixed(2)),
+                speed: 1,
+                muted: false,
+              };
+            }
           } else {
             const tr = buildTrackFromAsset(a, d.tracks.length > 0, d.meta.fill !== false);
             if (tr) d.tracks.push(tr);
@@ -1738,13 +2018,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let scanned = 0;
       const newNotes: Record<string, Project['notes'][string]> = { ...(projectRef.current.notes || {}) };
       for (const id of ids) {
-        if (!silent || !newNotes[id]?.whiteSpace) {
+        if (!silent || !newNotes[id]?.freeRects) {
           const meta = assetMetaMapRef.current.get(id);
           if (meta) {
-            const note = await scanAssetSceneNote(meta, previewBitmapCacheRef.current.get(id), newNotes[id]);
-            if (note) {
-              newNotes[id] = note;
-              scanned++;
+            let vidUrl = meta.type === 'video' ? videoUrlCacheRef.current.get(id) : undefined;
+            let revokeTmp = false;
+            if (meta.type === 'video' && !vidUrl && meta.blob) {
+              vidUrl = URL.createObjectURL(meta.blob);
+              revokeTmp = true;
+            }
+            try {
+              const note = await scanAssetSceneNote(
+                meta,
+                previewBitmapCacheRef.current.get(id),
+                newNotes[id],
+                vidUrl
+              );
+              if (note) {
+                newNotes[id] = note;
+                scanned++;
+              }
+            } finally {
+              if (revokeTmp && vidUrl) URL.revokeObjectURL(vidUrl);
             }
           }
         }
@@ -1754,15 +2049,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           d.notes = newNotes;
         }, false);
       }
-      if (!silent) notify(scanned ? `Analyzed white space & safe text spots on ${scanned} clip(s)` : 'All clips already scanned');
+      if (!silent) notify(scanned ? `Analyzed free space & motion zones on ${scanned} clip(s)` : 'All clips already scanned');
     },
     [notify, updateProject]
   );
 
-  // Automatic silent white-space & text spatial scan
+  // Automatic silent spatial free-space & motion scan
   useEffect(() => {
     if (!assets.length || screen !== 'editor') return;
-    const missing = project.tracks.some((t) => t.asset && assetMetaMapRef.current.has(t.asset) && !project.notes?.[t.asset]?.whiteSpace);
+    const missing = project.tracks.some((t) => t.asset && assetMetaMapRef.current.has(t.asset) && !project.notes?.[t.asset]?.freeRects);
     if (!missing) return;
     const timer = window.setTimeout(() => {
       scanAllMedia(true);
@@ -1873,17 +2168,55 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [appendAssetsToActiveProject, createProjectFromAssets, importFilesToLibrary, scanAllMedia]
   );
 
-  const pickAudioSlot = useCallback(
-    async (slot: 'voice' | 'bgm', file: File) => {
+  const attachAudioAsset = useCallback(
+    (slot: 'voice' | 'bgm', asset: AssetMeta) => {
+      const dur = Number((asset.duration || audioBufferCacheRef.current.get(asset.id)?.duration || 10).toFixed(2));
+      updateProject((d) => {
+        if (slot === 'voice') {
+          d.audio.voice = {
+            asset: asset.id,
+            vol: 1,
+            offset: 0,
+            fade: 0.08,
+            fadeIn: 0.08,
+            fadeOut: 0.12,
+            in: 0,
+            out: dur,
+            speed: 1,
+            muted: false,
+          };
+        } else {
+          d.audio.bgm = {
+            asset: asset.id,
+            vol: 0.2,
+            duck: true,
+            loop: true,
+            offset: 0,
+            fadeIn: 0.25,
+            fadeOut: 0.8,
+            in: 0,
+            out: dur,
+            speed: 1,
+            muted: false,
+          };
+        }
+      });
+      notify(`Attached ${slot === 'voice' ? 'voiceover' : 'music'}`);
+    },
+    [notify, updateProject]
+  );
+
+  const saveAudioBlobToSlot = useCallback(
+    async (slot: 'voice' | 'bgm', blob: Blob, name: string) => {
       try {
         const uid = 'a_' + Date.now().toString(36);
-        const buf = await getAudioCtx().decodeAudioData(await file.arrayBuffer());
+        const buf = await getAudioCtx().decodeAudioData(await blob.arrayBuffer());
         const rec: AssetMeta = {
           id: uid,
           type: 'audio',
-          name: file.name,
-          mime: file.type || 'audio/mpeg',
-          blob: file,
+          name,
+          mime: blob.type || 'audio/webm',
+          blob,
           width: 0,
           height: 0,
           duration: buf.duration,
@@ -1894,16 +2227,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         assetMetaMapRef.current.set(uid, rec);
         audioBufferCacheRef.current.set(uid, buf);
         setAssets((prev) => [rec, ...prev]);
-        updateProject((d) => {
-          if (slot === 'voice') d.audio.voice = { asset: uid, vol: 1, offset: 0, fade: 0.08 };
-          else d.audio.bgm = { asset: uid, vol: 0.2, duck: true, loop: true };
-        });
-        notify(`Attached ${slot === 'voice' ? 'voiceover' : 'music'}`);
+        attachAudioAsset(slot, rec);
       } catch {
-        notify(`Could not decode ${file.name}`, true);
+        notify(`Could not decode ${name}`, true);
       }
     },
-    [notify, updateProject]
+    [attachAudioAsset, notify]
+  );
+
+  const pickAudioSlot = useCallback(
+    async (slot: 'voice' | 'bgm', file: File) => {
+      await saveAudioBlobToSlot(slot, file, file.name);
+    },
+    [saveAudioBlobToSlot]
   );
 
   const addBlankCard = useCallback(() => {
@@ -2012,8 +2348,35 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (a: AssetMeta) => {
       updateProject((d) => {
         if (a.type === 'audio') {
-          if (!d.audio.voice) d.audio.voice = { asset: a.id, vol: 1, offset: 0, fade: 0.08 };
-          else d.audio.bgm = { asset: a.id, vol: 0.2, duck: true, loop: true };
+          const dur = Number((a.duration || 10).toFixed(2));
+          if (!d.audio.voice) {
+            d.audio.voice = {
+              asset: a.id,
+              vol: 1,
+              offset: 0,
+              fade: 0.08,
+              fadeIn: 0.08,
+              fadeOut: 0.12,
+              in: 0,
+              out: dur,
+              speed: 1,
+              muted: false,
+            };
+          } else {
+            d.audio.bgm = {
+              asset: a.id,
+              vol: 0.2,
+              duck: true,
+              loop: true,
+              offset: 0,
+              fadeIn: 0.25,
+              fadeOut: 0.8,
+              in: 0,
+              out: dur,
+              speed: 1,
+              muted: false,
+            };
+          }
         } else {
           const tr = buildTrackFromAsset(a, d.tracks.length > 0, d.meta.fill !== false);
           if (tr) d.tracks.push(tr);
@@ -2283,6 +2646,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         includeSkill: true,
         skills: skillsRef.current,
         pinnedRefs: aiRefsRef.current,
+        availableCustomFx: Object.keys(fxVaultRef.current),
+        availableCustomAnims: Object.keys(animVaultRef.current),
+        availableCustomTransitions: Object.keys(transVaultRef.current),
       });
       const recent = chatLog
         .filter((m) => m.kind === 'me' || (m.kind === 'ai' && !m.err))
@@ -2302,7 +2668,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const renderEntryClip = useCallback(
-    async (entryId: string, nextProj: Project, nextVault: Record<string, CustomFxDef>, focusSpan: FocusSpan) => {
+    async (
+      entryId: string,
+      nextProj: Project,
+      nextVault: Record<string, CustomFxDef>,
+      focusSpan: FocusSpan,
+      nextAnimVault: Record<string, CustomAnimDef> = animVaultRef.current,
+      nextTransVault: Record<string, CustomTransDef> = transVaultRef.current
+    ) => {
       const expVid = expVidRef.current;
       if (!expVid || !nextProj.tracks.length) {
         persistChat((prev) => prev.map((m) => (m.id === entryId ? { ...m, status: 'done', renderPct: 100 } : m)));
@@ -2312,6 +2685,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const seg = await renderSegmentPreview({
           project: nextProj,
           fxVault: nextVault,
+          animVault: nextAnimVault,
+          transVault: nextTransVault,
           assetMetaMap: assetMetaMapRef.current,
           videoUrlCache: videoUrlCacheRef.current,
           audioBufferCache: audioBufferCacheRef.current,
@@ -2365,15 +2740,76 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const applyAiJsonText = useCallback(
-    (raw: string, existingEntryId?: string): boolean => {
+    (raw: string, existingEntryId?: string, opts?: { forceApply?: boolean }): boolean => {
       try {
-        const res = applyAiOps(raw, projectRef.current, assetMetaMapRef.current, fxVaultRef.current);
-        replaceProject(res.project, true);
+        const res = applyAiOps(
+          raw,
+          projectRef.current,
+          assetMetaMapRef.current,
+          fxVaultRef.current,
+          animVaultRef.current,
+          transVaultRef.current
+        );
+
+        const shouldStage = !opts?.forceApply && (res.proposalMeta.mode === 'proposal' || reviewBeforeApplyRef.current);
+        const entryId = existingEntryId || 'res_' + Date.now();
+
+        if (shouldStage) {
+          const { sampleProject, sampleSpan } = buildSamplePreviewProject(
+            res.project,
+            res.nextAnimVault,
+            res.nextTransVault,
+            res.nextVault,
+            res.proposalMeta
+          );
+          const payload: AiChatEntry = {
+            id: entryId,
+            kind: 'res',
+            text: res.summary,
+            status: 'proposal',
+            renderPct: 100,
+            tags: res.tags,
+            scratchpad: res.scratchpad,
+            ratio: sampleProject.meta.ratio,
+            focusSpan: sampleSpan,
+            question: res.proposalMeta.question,
+            choices: res.proposalMeta.choices,
+            proposal: {
+              raw,
+              ...res.proposalMeta,
+              stagedProject: sampleProject,
+              stagedFxVault: res.nextVault,
+              stagedAnimVault: res.nextAnimVault,
+              stagedTransVault: res.nextTransVault,
+            },
+          };
+          persistChat((prev) => {
+            const base = prev.map((m) =>
+              m.kind === 'req' && m.state !== 'done'
+                ? { ...m, state: 'done' as const }
+                : m.kind === 'res'
+                ? { ...m, undone: false }
+                : m
+            );
+            if (existingEntryId && base.some((m) => m.id === existingEntryId)) {
+              return base.map((m) => (m.id === existingEntryId ? payload : m));
+            }
+            return [...base, payload];
+          });
+          notify('Sample ready to review in chat');
+          return true;
+        }
+
+        fxVaultRef.current = res.nextVault;
+        animVaultRef.current = res.nextAnimVault;
+        transVaultRef.current = res.nextTransVault;
         setFxVault(res.nextVault);
-        seek(res.focusSpan.start + 0.01);
+        setAnimVault(res.nextAnimVault);
+        setTransVault(res.nextTransVault);
+        replaceProject(res.project, true);
+        seek(pickShowcaseTime(res.project, res.focusSpan));
         notify(res.fixed ? `${res.summary} (${res.fixed} auto-fixed)` : res.summary);
 
-        const entryId = existingEntryId || 'res_' + Date.now();
         persistChat((prev) => {
           const base = prev.map((m) =>
             m.kind === 'req' && m.state !== 'done'
@@ -2386,19 +2822,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             id: entryId,
             kind: 'res',
             text: res.summary,
-            status: 'rendering',
-            renderPct: 4,
+            status: 'done',
+            renderPct: 100,
             tags: res.tags,
+            scratchpad: res.scratchpad,
             ratio: res.project.meta.ratio,
             focusSpan: res.focusSpan,
+            question: res.proposalMeta.question,
+            choices: res.proposalMeta.choices,
           };
           if (existingEntryId && base.some((m) => m.id === existingEntryId)) {
             return base.map((m) => (m.id === existingEntryId ? payload : m));
           }
           return [...base, payload];
         });
-
-        renderEntryClip(entryId, res.project, res.nextVault, res.focusSpan);
         return true;
       } catch (e: unknown) {
         const msg = (e as Error)?.message || 'Invalid JSON reply';
@@ -2413,14 +2850,135 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
       }
     },
-    [notify, persistChat, renderEntryClip, replaceProject, seek]
+    [notify, persistChat, replaceProject, seek]
+  );
+
+  const tweakProposalParam = useCallback(
+    (entryId: string, paramKey: string, value: number) => {
+      persistChat((prev) =>
+        prev.map((m) => {
+          if (m.id !== entryId || !m.proposal?.stagedProject) return m;
+          const tw = m.proposal.tweakables || [];
+          const targetParam = tw.find((p) => p.key === paramKey);
+          if (!targetParam) return m;
+          const nextTw = tw.map((p) => (p.key === paramKey ? { ...p, value } : p));
+          const updated = applyTweakParamToProject(
+            m.proposal.stagedProject,
+            m.proposal.stagedAnimVault || animVaultRef.current,
+            m.proposal.stagedTransVault || transVaultRef.current,
+            m.proposal.stagedFxVault || fxVaultRef.current,
+            targetParam,
+            value
+          );
+          return {
+            ...m,
+            proposal: {
+              ...m.proposal,
+              tweakables: nextTw,
+              stagedProject: updated.project,
+              stagedAnimVault: updated.animVault,
+              stagedTransVault: updated.transVault,
+              stagedFxVault: updated.fxVault,
+            },
+          };
+        })
+      );
+    },
+    [persistChat]
+  );
+
+  const commitAiProposal = useCallback(
+    (entryId: string, saveVaultOnly = false) => {
+      const target = chatLog.find((m) => m.id === entryId);
+      const prop = target?.proposal;
+      if (!target || !prop) return;
+
+      if (saveVaultOnly) {
+        if (prop.stagedFxVault) setFxVault(prop.stagedFxVault);
+        if (prop.stagedAnimVault) setAnimVault(prop.stagedAnimVault);
+        if (prop.stagedTransVault) setTransVault(prop.stagedTransVault);
+        updateProject((d) => {
+          for (const id of prop.createdCustomAnims || []) {
+            const def = prop.stagedAnimVault?.[id] || prop.stagedProject?.customAnims?.[id];
+            if (def) {
+              d.customAnims = d.customAnims || {};
+              d.customAnims[id] = structuredClone(def);
+            }
+          }
+          for (const id of prop.createdCustomTransitions || []) {
+            const def = prop.stagedTransVault?.[id] || prop.stagedProject?.customTransitions?.[id];
+            if (def) {
+              d.customTransitions = d.customTransitions || {};
+              d.customTransitions[id] = structuredClone(def);
+            }
+          }
+          for (const id of prop.createdCustomFx || []) {
+            const def = prop.stagedFxVault?.[id] || prop.stagedProject?.customFx?.[id];
+            if (def) {
+              d.customFx[id] = structuredClone(def);
+            }
+          }
+        });
+        persistChat((prev) =>
+          prev.map((m) =>
+            m.id === entryId ? { ...m, status: 'done', appliedFromProposal: true } : m
+          )
+        );
+        notify('Saved custom preset(s) to library');
+        return;
+      }
+
+      if (prop.stagedFxVault) {
+        fxVaultRef.current = prop.stagedFxVault;
+        setFxVault(prop.stagedFxVault);
+      }
+      if (prop.stagedAnimVault) {
+        animVaultRef.current = prop.stagedAnimVault;
+        setAnimVault(prop.stagedAnimVault);
+      }
+      if (prop.stagedTransVault) {
+        transVaultRef.current = prop.stagedTransVault;
+        setTransVault(prop.stagedTransVault);
+      }
+      if (prop.stagedProject) {
+        replaceProject(prop.stagedProject, true);
+      }
+      if (target.focusSpan) {
+        seek(pickShowcaseTime(prop.stagedProject || projectRef.current, target.focusSpan));
+      }
+      persistChat((prev) =>
+        prev.map((m) =>
+          m.id === entryId ? { ...m, status: 'done', appliedFromProposal: true } : m
+        )
+      );
+      notify('Applied & saved preview');
+    },
+    [chatLog, notify, persistChat, replaceProject, seek, updateProject]
+  );
+
+  const dismissAiProposal = useCallback(
+    (entryId: string) => {
+      persistChat((prev) =>
+        prev.map((m) =>
+          m.id === entryId && m.status === 'proposal'
+            ? { ...m, status: 'done', proposal: undefined, text: `${m.text} (Discarded)` }
+            : m
+        )
+      );
+      notify('Discarded preview');
+    },
+    [notify, persistChat]
   );
 
   const renderEntryVideo = useCallback(
     async (entryId: string) => {
       const target = chatLog.find((m) => m.id === entryId);
       if (!target) return;
-      const { total, spans: curSpans } = computeTimeline(projectRef.current);
+      const projToRender = target.proposal?.stagedProject || projectRef.current;
+      const fxToRender = target.proposal?.stagedFxVault || fxVaultRef.current;
+      const animToRender = target.proposal?.stagedAnimVault || animVaultRef.current;
+      const transToRender = target.proposal?.stagedTransVault || transVaultRef.current;
+      const { total, spans: curSpans } = computeTimeline(projToRender);
       if (!curSpans.length) return;
       const span = target.focusSpan || {
         start: 0,
@@ -2430,30 +2988,49 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         label: curSpans[0].track.label || 'Clip 1',
       };
       setChatLog((prev) => prev.map((m) => (m.id === entryId ? { ...m, status: 'rendering', renderPct: 8 } : m)));
-      await renderEntryClip(entryId, projectRef.current, fxVaultRef.current, span);
+      await renderEntryClip(entryId, projToRender, fxToRender, span, animToRender, transToRender);
     },
     [chatLog, renderEntryClip]
   );
 
   const sendAiPrompt = useCallback(
-    async (text: string, imageDataUrl: string | null = null) => {
+    async (
+      text: string,
+      imageDataUrl: string | null = null,
+      opts?: { refs?: AiReference[]; replaceErrorId?: string }
+    ) => {
       const clean = text.trim();
       if (!clean || aiBusy) return;
+      const replaceId = opts?.replaceErrorId;
       const reqId = 'me_' + Date.now();
-      const workId = 'res_' + (Date.now() + 1);
-      const pinned = aiRefsRef.current;
-      persistChat((prev) => [
-        ...prev,
-        { id: reqId, kind: 'me', text: clean, refs: pinned.length ? pinned : undefined },
-        { id: workId, kind: 'res', text: '', status: 'working', renderPct: 0 },
-      ]);
-      if (pinned.length) setAiRefs([]);
+      const workId = replaceId || 'res_' + (Date.now() + 1);
+      const pinned = opts?.refs !== undefined ? opts.refs : aiRefsRef.current;
+
+      if (replaceId) {
+        persistChat((prev) =>
+          prev.map((m) =>
+            m.id === replaceId
+              ? { id: workId, kind: 'res', text: '', status: 'working', renderPct: 0 }
+              : m
+          )
+        );
+      } else {
+        persistChat((prev) => [
+          ...prev,
+          { id: reqId, kind: 'me', text: clean, refs: pinned.length ? pinned : undefined },
+          { id: workId, kind: 'res', text: '', status: 'working', renderPct: 0 },
+        ]);
+        if (opts?.refs === undefined && pinned.length) setAiRefs([]);
+      }
 
       setAiBusy(true);
       try {
         const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, {
           includeSkill: false,
           pinnedRefs: pinned,
+          availableCustomFx: Object.keys(fxVaultRef.current),
+          availableCustomAnims: Object.keys(animVaultRef.current),
+          availableCustomTransitions: Object.keys(transVaultRef.current),
         });
         const sysPrompt = buildSystemSkillPrompt(skillsRef.current);
         const refNote = pinned.length
@@ -2461,11 +3038,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               .map((r) => `${r.label}${r.trackId ? ` (track ${r.trackId})` : ''}${r.detail ? ` [${r.detail}]` : ''}`)
               .join(', ')}`
           : '';
-        const prompt = `${brief}${refNote}\n\n## Request\n${clean}`;
+        const modeHint = reviewBeforeApplyRef.current
+          ? '\n\n## Review Mode Active\nReturn `"mode": "proposal"` with `"tweakables"` so the user can review and adjust the live sample before applying.'
+          : '';
+        const prompt = `${brief}${refNote}${modeHint}\n\n## Request\n${clean}`;
         const raw = await callServerAI(prompt, imageDataUrl, sysPrompt, byokRef.current);
         applyAiJsonText(raw, workId);
       } catch (e: unknown) {
-        const msg = (e as Error)?.message || 'AI service unavailable offline.';
+        const rawMsg = (e as Error)?.message || 'AI service unavailable offline.';
+        const msg = /this operation was aborted/i.test(rawMsg)
+          ? 'Request timed out or was aborted. Tap Retry to run it again.'
+          : rawMsg;
         persistChat((prev) =>
           prev.map((m) =>
             m.id === workId
@@ -2475,6 +3058,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   text: msg,
                   err: true,
                   status: 'clipboard',
+                  retryPrompt: clean,
+                  retryRefs: pinned.length ? pinned : undefined,
                 }
               : m
           )
@@ -2571,6 +3156,54 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [notify]
   );
 
+  const saveCustomAnim = useCallback(
+    (id: string, def: CustomAnimDef) => {
+      setAnimVault((prev) => ({ ...prev, [id]: def }));
+      updateProject((d) => {
+        d.customAnims = d.customAnims || {};
+        d.customAnims[id] = structuredClone(def);
+      });
+      notify(`Saved animation "${def.name || id}"`);
+    },
+    [notify, updateProject]
+  );
+
+  const deleteCustomAnim = useCallback(
+    (id: string) => {
+      setAnimVault((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      notify(`Removed animation "${id}"`);
+    },
+    [notify]
+  );
+
+  const saveCustomTrans = useCallback(
+    (id: string, def: CustomTransDef) => {
+      setTransVault((prev) => ({ ...prev, [id]: def }));
+      updateProject((d) => {
+        d.customTransitions = d.customTransitions || {};
+        d.customTransitions[id] = structuredClone(def);
+      });
+      notify(`Saved transition "${def.name || id}"`);
+    },
+    [notify, updateProject]
+  );
+
+  const deleteCustomTrans = useCallback(
+    (id: string) => {
+      setTransVault((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      notify(`Removed transition "${id}"`);
+    },
+    [notify]
+  );
+
   const resetDisabledCustomFx = useCallback(() => {
     disabledCustomFx.clear();
     renderFrameNow(playheadRef.current);
@@ -2632,6 +3265,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const res = await runVideoExport({
         project: projectRef.current,
         fxVault: fxVaultRef.current,
+        animVault: animVaultRef.current,
+        transVault: transVaultRef.current,
         assetMetaMap: assetMetaMapRef.current,
         videoUrlCache: videoUrlCacheRef.current,
         audioBufferCache: audioBufferCacheRef.current,
@@ -2669,6 +3304,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const blob = await exportCurrentFramePng({
         project: projectRef.current,
         fxVault: fxVaultRef.current,
+        animVault: animVaultRef.current,
+        transVault: transVaultRef.current,
         assetMetaMap: assetMetaMapRef.current,
         videoUrlCache: videoUrlCacheRef.current,
         expVid: expVidRef.current ?? undefined,
@@ -2783,6 +3420,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     canGoForward: navIdx < navMax,
 
     fxVault,
+    animVault,
+    transVault,
+    reviewBeforeApply,
     assets,
     assetMetaMap: assetMetaMapRef.current,
     audioBufferCache: audioBufferCacheRef.current,
@@ -2862,6 +3502,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     updateProject,
     replaceProject,
+    adaptActiveRatio,
     saveUndoCheckpoint,
     undo,
     redo,
@@ -2869,10 +3510,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     togglePlay,
     previewScene,
     renderFrameNow,
+    renderCanvasAt,
 
     importFilesToLibrary,
     handleUploadedFiles,
     pickAudioSlot,
+    attachAudioAsset,
+    saveAudioBlobToSlot,
     addBlankCard,
     splitAtPlayhead,
     duplicateTrack,
@@ -2897,15 +3541,23 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     resetDefaultSkills,
 
     setByok,
+    setReviewBeforeApply,
     fetchModels,
     sendAiPrompt,
     attachFilesToChat,
     applyAiJsonText,
+    tweakProposalParam,
+    commitAiProposal,
+    dismissAiProposal,
     renderEntryVideo,
     jumpToClipEdit,
     clearChat,
     saveCustomFx,
     deleteCustomFx,
+    saveCustomAnim,
+    deleteCustomAnim,
+    saveCustomTrans,
+    deleteCustomTrans,
     resetDisabledCustomFx,
     saveReusableBlock,
     deleteReusableBlock,

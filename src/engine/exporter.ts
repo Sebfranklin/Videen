@@ -1,8 +1,14 @@
-import type { AssetMeta, CustomFxDef, Project, Track } from '../types/studio';
+import type { AssetMeta, CustomAnimDef, CustomFxDef, CustomTransDef, Project, Track } from '../types/studio';
 import { getAudioCtx, mixProjectAudioOffline } from './audio';
 import { idbGetAsset } from './idb';
 import { TinyMP4Muxer, TinyWebMMuxer, audioBufferToWavBlob } from './muxers';
 import { RATIOS, computeTimeline, drawSceneFrame } from './renderer';
+
+function hasAnyProjectAudio(project: Project): boolean {
+  if (project.audio.voice && !project.audio.voice.muted && (project.audio.voice.vol ?? 1) > 0.01) return true;
+  if (project.audio.bgm && !project.audio.bgm.muted && (project.audio.bgm.vol ?? 0.2) > 0.01) return true;
+  return project.tracks.some((t) => t.type === 'video' && !t.audioMuted && (t.vol ?? 0) > 0.01);
+}
 
 export interface ExportOptions {
   format: 'auto' | 'mp4' | 'webm';
@@ -96,7 +102,8 @@ export async function probeAudioConfig(
 
 function createMediaResources(
   assetMetaMap: Map<string, AssetMeta>,
-  videoUrlCache: Map<string, string>
+  videoUrlCache: Map<string, string>,
+  seekTimeoutMs = 380
 ) {
   const videoEls = new Map<string, HTMLVideoElement>();
   const ownedUrls: string[] = [];
@@ -127,7 +134,7 @@ function createMediaResources(
         resolve();
         return;
       }
-      const timer = window.setTimeout(cleanup, 4000);
+      const timer = window.setTimeout(cleanup, 3500);
       function onReady() {
         cleanup();
       }
@@ -152,9 +159,9 @@ function createMediaResources(
     if (!el) return null;
     const maxSec = Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.02 : 60;
     const target = Math.max(0, Math.min(maxSec, sec));
-    if (Math.abs((el.currentTime || 0) - target) > 0.004 || el.readyState < 2) {
+    if (Math.abs((el.currentTime || 0) - target) > 0.01 || el.readyState < 2) {
       await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(done, 450);
+        const timer = window.setTimeout(done, seekTimeoutMs);
         function done() {
           window.clearTimeout(timer);
           el!.removeEventListener('seeked', done);
@@ -270,6 +277,8 @@ async function encodeAudioBuffer(
 export async function runVideoExport(params: {
   project: Project;
   fxVault: Record<string, CustomFxDef>;
+  animVault?: Record<string, CustomAnimDef>;
+  transVault?: Record<string, CustomTransDef>;
   assetMetaMap: Map<string, AssetMeta>;
   videoUrlCache: Map<string, string>;
   audioBufferCache: Map<string, AudioBuffer>;
@@ -282,6 +291,8 @@ export async function runVideoExport(params: {
   const {
     project,
     fxVault,
+    animVault = {},
+    transVault = {},
     assetMetaMap,
     videoUrlCache,
     audioBufferCache,
@@ -327,8 +338,9 @@ export async function runVideoExport(params: {
       options.quality === 'high' ? 5800000 : options.quality === 'compact' ? 1800000 : 3400000;
     const br = Math.round(baseBr * (mult > 1 ? 1.65 : 1));
 
-    emitProgress(5, 'Mixing audio...', true);
-    const mixed = await mixProjectAudioOffline(project, spans, total, audioBufferCache);
+    const mixed = hasAnyProjectAudio(project)
+      ? (emitProgress(5, 'Mixing audio...', true), await mixProjectAudioOffline(project, spans, total, audioBufferCache))
+      : null;
     const aSr = mixed?.sampleRate || 48000;
     const aCh = mixed ? Math.min(2, mixed.numberOfChannels) : 2;
 
@@ -469,7 +481,10 @@ export async function runVideoExport(params: {
             media.getDrawable,
             tailC,
             tailI,
-            onNotify
+            onNotify,
+            false,
+            animVault,
+            transVault
           );
           if (curIndex !== lastI) {
             if (lastI >= 0) {
@@ -583,7 +598,10 @@ export async function runVideoExport(params: {
           media.getDrawable,
           tailC,
           tailI,
-          onNotify
+          onNotify,
+          false,
+          animVault,
+          transVault
         );
         if (canManualFrame) {
           try {
@@ -626,13 +644,15 @@ export async function runVideoExport(params: {
 export async function exportCurrentFramePng(params: {
   project: Project;
   fxVault: Record<string, CustomFxDef>;
+  animVault?: Record<string, CustomAnimDef>;
+  transVault?: Record<string, CustomTransDef>;
   assetMetaMap: Map<string, AssetMeta>;
   videoUrlCache: Map<string, string>;
   expVid?: HTMLVideoElement;
   playhead: number;
   res: '720p' | '1080p';
 }): Promise<Blob> {
-  const { project, fxVault, assetMetaMap, videoUrlCache, playhead, res } = params;
+  const { project, fxVault, animVault = {}, transVault = {}, assetMetaMap, videoUrlCache, playhead, res } = params;
   const m = res === '1080p' ? 1.5 : 1;
   const [bw, bh] = RATIOS[project.meta.ratio || '9:16'];
   const w = (Math.round(bw * m) | 0) & ~1;
@@ -653,7 +673,13 @@ export async function exportCurrentFramePng(params: {
       h,
       playhead,
       Math.floor(playhead * 30),
-      media.getDrawable
+      media.getDrawable,
+      null,
+      -1,
+      undefined,
+      false,
+      animVault,
+      transVault
     );
     return await new Promise((resolve, reject) => {
       c.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to encode PNG'))), 'image/png');
@@ -676,6 +702,8 @@ export async function exportProjectAudioWav(
 export async function renderSegmentPreview(params: {
   project: Project;
   fxVault: Record<string, CustomFxDef>;
+  animVault?: Record<string, CustomAnimDef>;
+  transVault?: Record<string, CustomTransDef>;
   assetMetaMap: Map<string, AssetMeta>;
   videoUrlCache: Map<string, string>;
   audioBufferCache: Map<string, AudioBuffer>;
@@ -687,6 +715,8 @@ export async function renderSegmentPreview(params: {
   const {
     project,
     fxVault,
+    animVault = {},
+    transVault = {},
     assetMetaMap,
     videoUrlCache,
     audioBufferCache,
@@ -702,12 +732,12 @@ export async function renderSegmentPreview(params: {
   const fps = 24;
 
   const [bw, bh] = RATIOS[project.meta.ratio || '9:16'];
-  const sc = Math.min(1, 540 / Math.max(bw, bh));
+  const sc = Math.min(1, 420 / Math.max(bw, bh));
   const outW = Math.max(64, (Math.round(bw * sc) | 0) & ~1);
   const outH = Math.max(64, (Math.round(bh * sc) | 0) & ~1);
-  const br = 1500000;
+  const br = 1200000;
 
-  const media = createMediaResources(assetMetaMap, videoUrlCache);
+  const media = createMediaResources(assetMetaMap, videoUrlCache, 180);
 
   let lastPct = -1;
   const emitPct = (pct: number) => {
@@ -732,20 +762,22 @@ export async function renderSegmentPreview(params: {
     const tailCtx = tailC.getContext('2d', { alpha: false })!;
 
     let segAudio: AudioBuffer | null = null;
-    try {
-      const mixed = await mixProjectAudioOffline(project, spans, total, audioBufferCache);
-      if (mixed) {
-        const sr = mixed.sampleRate;
-        const startIdx = Math.max(0, Math.floor(s0 * sr));
-        const endIdx = Math.min(mixed.length, Math.ceil(e0 * sr));
-        const len = Math.max(1, endIdx - startIdx);
-        const slice = getAudioCtx().createBuffer(mixed.numberOfChannels, len, sr);
-        for (let c = 0; c < mixed.numberOfChannels; c++) {
-          slice.getChannelData(c).set(mixed.getChannelData(c).subarray(startIdx, startIdx + len));
+    if (hasAnyProjectAudio(project)) {
+      try {
+        const mixed = await mixProjectAudioOffline(project, spans, total, audioBufferCache);
+        if (mixed) {
+          const sr = mixed.sampleRate;
+          const startIdx = Math.max(0, Math.floor(s0 * sr));
+          const endIdx = Math.min(mixed.length, Math.ceil(e0 * sr));
+          const len = Math.max(1, endIdx - startIdx);
+          const slice = getAudioCtx().createBuffer(mixed.numberOfChannels, len, sr);
+          for (let c = 0; c < mixed.numberOfChannels; c++) {
+            slice.getChannelData(c).set(mixed.getChannelData(c).subarray(startIdx, startIdx + len));
+          }
+          segAudio = slice;
         }
-        segAudio = slice;
-      }
-    } catch {}
+      } catch {}
+    }
 
     let mode: 'mp4' | 'webm' | null = null;
     let vCfg = await probeVideoConfig(getH264Candidates(outW, outH), outW, outH, fps, br);
@@ -845,7 +877,11 @@ export async function renderSegmentPreview(params: {
             Math.floor(absT * fps),
             media.getDrawable,
             tailC,
-            tailI
+            tailI,
+            undefined,
+            false,
+            animVault,
+            transVault
           );
           if (f === posterFrame || !poster) {
             try {
@@ -933,7 +969,11 @@ export async function renderSegmentPreview(params: {
           f++,
           media.getDrawable,
           tailC,
-          tailI
+          tailI,
+          undefined,
+          false,
+          animVault,
+          transVault
         );
         if (canManualFrame) {
           try {

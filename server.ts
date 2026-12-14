@@ -75,25 +75,46 @@ async function startServer() {
 
     const sendChat = async (base: string) => {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 45000);
-      const upstream = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: payloadBody,
-        signal: ctrl.signal,
-      }).finally(() => clearTimeout(timer));
-      const rawText = await upstream.text();
-      let data: Record<string, unknown> = {};
+      const timer = setTimeout(() => ctrl.abort(), 120000);
       try {
-        data = JSON.parse(rawText);
-      } catch {}
-      return { upstream, rawText, data };
+        const upstream = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: payloadBody,
+          signal: ctrl.signal,
+        });
+        const rawText = await upstream.text();
+        let data: Record<string, unknown> = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {}
+        return { upstream, rawText, data, aborted: false };
+      } catch (err: unknown) {
+        const e = err as { name?: string; message?: string };
+        if (e?.name === 'AbortError' || /abort/i.test(e?.message || '')) {
+          return { upstream: null, rawText: '', data: {}, aborted: true };
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
     };
 
     let chatRes = await sendChat(cleanBase);
-    if (chatRes.upstream.status === 404 && !/\/v\d+$/i.test(cleanBase)) {
+    if (!chatRes.aborted && chatRes.upstream && chatRes.upstream.status === 404 && !/\/v\d+$/i.test(cleanBase)) {
       const v1Res = await sendChat(`${cleanBase}/v1`);
-      if (v1Res.upstream.ok || v1Res.upstream.status !== 404) chatRes = v1Res;
+      if (v1Res.aborted || (v1Res.upstream && (v1Res.upstream.ok || v1Res.upstream.status !== 404))) {
+        chatRes = v1Res;
+      }
+    }
+
+    if (chatRes.aborted || !chatRes.upstream) {
+      return {
+        ok: false,
+        status: 504,
+        text: '',
+        error: 'AI provider timed out waiting for a response. Retry or try a faster model.',
+      };
     }
 
     if (!chatRes.upstream.ok) {
@@ -333,7 +354,7 @@ async function startServer() {
           ...(typeof systemInstruction === 'string' && systemInstruction.trim()
             ? { systemInstruction: systemInstruction.trim() }
             : {}),
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
         },
       });
 

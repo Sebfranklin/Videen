@@ -181,7 +181,7 @@ const runGemini = async (
         ...(systemInstruction.trim()
           ? { systemInstruction: { parts: [{ text: systemInstruction.trim() }] } }
           : {}),
-        generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } },
+        generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } },
       }),
     }
   );

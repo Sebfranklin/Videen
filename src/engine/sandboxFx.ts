@@ -1,4 +1,4 @@
-import type { CustomFxDef } from '../types/studio';
+import type { CustomAnimDef, CustomFxDef, CustomTransDef } from '../types/studio';
 
 export const BUILTIN_FX: Array<{ id: string; label: string; params: Record<string, number> }> = [
   { id: 'snow', label: 'Snow', params: { density: 0.55, speed: 1 } },
@@ -25,6 +25,82 @@ export const DEFAULT_VAULT: Record<string, CustomFxDef> = {
   scanlines: {
     params: { alpha: 0.14, step: 6 },
     code: "ctx.fillStyle=`rgba(0,0,0,${params.alpha})`;for(let y=0;y<height;y+=Math.max(3,params.step))ctx.fillRect(0,y,width,2);",
+  },
+};
+
+export const DEFAULT_ANIM_VAULT: Record<string, CustomAnimDef> = {
+  kineticDrift: {
+    name: 'Kinetic Drift',
+    description: 'Authoritative push-in with subtle settle',
+    ease: 'expoOut',
+    from: { scale: 1.0, x: -16, y: 12, rot: -1.2, opacity: 0.9 },
+    to: { scale: 1.14, x: 10, y: -6, rot: 0.4, opacity: 1 },
+    keyframes: [
+      { at: 0, scale: 1.0, x: -16, y: 12, rot: -1.2, opacity: 0.85, ease: 'expoOut' },
+      { at: 0.35, scale: 1.1, x: 0, y: 0, rot: 0, opacity: 1, ease: 'easeInOut' },
+      { at: 1, scale: 1.14, x: 10, y: -6, rot: 0.4, opacity: 1 },
+    ],
+  },
+  elasticPop: {
+    name: 'Elastic Punch',
+    description: 'Spring snap entrance that settles smoothly',
+    ease: 'spring',
+    from: { scale: 0.86, x: 0, y: 26, rot: -2, opacity: 0.25 },
+    to: { scale: 1.05, x: 0, y: 0, rot: 0, opacity: 1 },
+    keyframes: [
+      { at: 0, scale: 0.86, x: 0, y: 26, rot: -2, opacity: 0.25, ease: 'spring' },
+      { at: 0.32, scale: 1.04, x: 0, y: 0, rot: 0, opacity: 1, ease: 'easeOut' },
+      { at: 1, scale: 1.08, x: 0, y: -4, rot: 0, opacity: 1 },
+    ],
+  },
+  floatBreath: {
+    name: 'Organic Float',
+    description: 'Gentle continuous breathing sway',
+    ease: 'easeInOut',
+    from: { scale: 1.06, x: 0, y: 0, rot: 0, opacity: 1 },
+    to: { scale: 1.1, x: 0, y: 0, rot: 0, opacity: 1 },
+    pulse: { freq: 0.55, ampX: 8, ampY: 10, ampScale: 0.025, ampRot: 0.9 },
+  },
+};
+
+export const DEFAULT_TRANS_VAULT: Record<string, CustomTransDef> = {
+  circleIris: {
+    name: 'Circle Iris',
+    description: 'Expanding radial reveal from center',
+    sec: 0.38,
+    ease: 'expoOut',
+    clipShape: 'circleIris',
+    prev: { scale: 1.08, opacity: 0.7 },
+    next: { scale: 1.12, opacity: 1 },
+  },
+  whipFlash: {
+    name: 'Whip & Flash',
+    description: 'Fast horizontal whip with crisp light flash',
+    sec: 0.28,
+    ease: 'expoOut',
+    clipShape: 'wipeLeft',
+    prev: { x: -120, scale: 1.06, opacity: 0.4 },
+    next: { x: 110, scale: 1.12, opacity: 1 },
+    flashColor: '#FFFFFF',
+    flashPeak: 0.55,
+  },
+  diagonalWipe: {
+    name: 'Diagonal Slash',
+    description: 'Angled editorial reveal across the frame',
+    sec: 0.34,
+    ease: 'easeInOut',
+    clipShape: 'diagonal',
+    prev: { x: -24, scale: 1.04, opacity: 0.85 },
+    next: { x: 24, scale: 1.06, opacity: 1 },
+  },
+  splitCurtain: {
+    name: 'Split Curtain',
+    description: 'Symmetrical center-out horizontal reveal',
+    sec: 0.36,
+    ease: 'expoOut',
+    clipShape: 'splitH',
+    prev: { scale: 0.96, opacity: 0.65 },
+    next: { scale: 1.08, opacity: 1 },
   },
 };
 

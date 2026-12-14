@@ -41,7 +41,7 @@ export const TopBar: React.FC = () => {
     goForward,
     openProjectsHub,
     openEditorPanel,
-    updateProject,
+    adaptActiveRatio,
     undo,
     redo,
     toggleTheme,
@@ -128,9 +128,7 @@ export const TopBar: React.FC = () => {
                 key={r.id}
                 type="button"
                 onClick={() => {
-                  updateProject((d) => {
-                    d.meta.ratio = r.id;
-                  });
+                  adaptActiveRatio(r.id, true);
                   setRatioOpen(false);
                 }}
                 className={`w-full px-3 py-2 text-left font-mono-tabular flex items-center justify-between hover:bg-zinc-100 dark:hover:bg-zinc-800 ${

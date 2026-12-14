@@ -23,7 +23,9 @@ import {
   X,
 } from 'lucide-react';
 import { Track, TransitionType } from '../types/studio';
+import { resolveBgmWindow, resolveVoiceWindow } from '../engine/audio';
 import { emptyProject, getTrackDuration } from '../engine/renderer';
+import { DEFAULT_TRANS_VAULT } from '../engine/sandboxFx';
 import { useStudio } from '../hooks/useStudioStore';
 import { buildRulerMarks } from '../engine/timecode';
 
@@ -39,7 +41,9 @@ const QUICK_TRANSITIONS: Array<{ id: TransitionType; label: string }> = [
 export const TimelinePanel: React.FC = () => {
   const {
     project,
+    transVault,
     assetMetaMap,
+    audioBufferCache,
     selectedTrackId,
     selectedTransitionId,
     inspectorOpen,
@@ -360,7 +364,22 @@ export const TimelinePanel: React.FC = () => {
 
   const voiceName = project.audio.voice ? assetMetaMap.get(project.audio.voice.asset)?.name || 'Voiceover' : null;
   const bgmName = project.audio.bgm ? assetMetaMap.get(project.audio.bgm.asset)?.name || 'Music' : null;
-  const audioLabel = [voiceName, bgmName].filter(Boolean).join(' + ');
+
+  const voiceBuf = project.audio.voice ? audioBufferCache.get(project.audio.voice.asset) : undefined;
+  const bgmBuf = project.audio.bgm ? audioBufferCache.get(project.audio.bgm.asset) : undefined;
+  const voiceWin = project.audio.voice
+    ? resolveVoiceWindow(
+        project.audio.voice,
+        voiceBuf?.duration ?? assetMetaMap.get(project.audio.voice.asset)?.duration ?? 10
+      )
+    : null;
+  const bgmWin = project.audio.bgm
+    ? resolveBgmWindow(
+        project.audio.bgm,
+        bgmBuf?.duration ?? assetMetaMap.get(project.audio.bgm.asset)?.duration ?? 30,
+        durTotal
+      )
+    : null;
 
   return (
     <div className="flex flex-col gap-2 pb-2 min-h-full">
@@ -403,6 +422,29 @@ export const TimelinePanel: React.FC = () => {
                   }`}
                 >
                   {tr.label}
+                </button>
+              );
+            })}
+            {Object.entries({ ...DEFAULT_TRANS_VAULT, ...transVault, ...(project.customTransitions || {}) }).map(([tid, def]) => {
+              const on = transTrack.transition?.type === 'custom' && transTrack.transition?.customId === tid;
+              return (
+                <button
+                  key={tid}
+                  type="button"
+                  onClick={() => {
+                    const sec = def.sec || 0.34;
+                    updateProject((d) => {
+                      const target = d.tracks.find((x) => x.id === transTrack.id);
+                      if (target) target.transition = { type: 'custom', sec, customId: tid };
+                    });
+                    const cut = spans[transIndex]?.start ?? 0;
+                    previewScene(Math.max(0, cut - 0.3), cut + Math.max(0.2, sec) + 0.3);
+                  }}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    on ? 'bg-amber-400 text-zinc-950 font-semibold' : 'bg-white/10 hover:bg-white/15 text-zinc-200'
+                  }`}
+                >
+                  {def.name || tid}
                 </button>
               );
             })}
@@ -543,6 +585,17 @@ export const TimelinePanel: React.FC = () => {
               <span className="text-[9px]">Split</span>
             </button>
 
+            {selectedTrack.type === 'video' && (
+              <button
+                type="button"
+                onClick={() => openClipInspector(selectedTrack.id, 'audio')}
+                className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span className="text-[9px]">Audio</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={selectedIndex <= 0}
@@ -656,11 +709,6 @@ export const TimelinePanel: React.FC = () => {
               >
                 <Film className="w-4 h-4" />
               </button>
-              {audioLabel && (
-                <div className="h-5 flex items-center justify-center text-zinc-500">
-                  <Volume2 className="w-3.5 h-3.5" />
-                </div>
-              )}
             </div>
 
             {/* Horizontally Scrollable Multi-Lane Timeline Grid */}
@@ -716,24 +764,64 @@ export const TimelinePanel: React.FC = () => {
                   ))}
                 </div>
 
-                {/* A1 Music / Voiceover Lane (Tap to add music) */}
+                {/* A1 Music / Voiceover Lane (Positioned clips with trim/fade readout) */}
                 <div className="relative h-8 py-0.5 px-1">
-                  <button
-                    type="button"
-                    onClick={() => openEditorPanel('audio')}
-                    className={`w-full h-full rounded-lg px-2.5 flex items-center justify-between text-[11px] transition-colors ${
-                      audioLabel
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium'
-                        : 'bg-zinc-200/60 dark:bg-zinc-800/55 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    <span className="truncate">{audioLabel || 'Tap to add music or voiceover'}</span>
-                    {project.audio.bgm && (
-                      <span className="font-mono-tabular text-[9px] opacity-80 shrink-0 ml-2">
-                        Soften {project.audio.bgm.duck !== false ? 'ON' : 'OFF'}
-                      </span>
-                    )}
-                  </button>
+                  {!project.audio.voice && !project.audio.bgm ? (
+                    <button
+                      type="button"
+                      onClick={() => openEditorPanel('audio')}
+                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                    >
+                      Tap to add music or voiceover
+                    </button>
+                  ) : (
+                    <div className="relative w-full h-full">
+                      {bgmWin && bgmName && (
+                        <button
+                          type="button"
+                          onClick={() => openEditorPanel('audio')}
+                          style={{
+                            left: `${Math.min(96, (bgmWin.offset / durTotal) * 100)}%`,
+                            width: `${Math.max(8, Math.min(100 - (bgmWin.offset / durTotal) * 100, (bgmWin.tlDur / durTotal) * 100))}%`,
+                          }}
+                          className={`absolute top-0 bottom-0 rounded-lg px-2 flex items-center justify-between text-[10px] font-medium transition-colors overflow-hidden ${
+                            bgmWin.muted
+                              ? 'bg-zinc-500/20 text-zinc-400 line-through'
+                              : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          <span className="truncate">{bgmName}</span>
+                          <span className="font-mono-tabular text-[9px] opacity-80 shrink-0 ml-1.5">
+                            {bgmWin.muted
+                              ? 'Muted'
+                              : project.audio.bgm?.duck !== false
+                              ? 'Duck ON'
+                              : `${Math.round(bgmWin.vol * 100)}%`}
+                          </span>
+                        </button>
+                      )}
+                      {voiceWin && voiceName && (
+                        <button
+                          type="button"
+                          onClick={() => openEditorPanel('audio')}
+                          style={{
+                            left: `${Math.min(96, (voiceWin.offset / durTotal) * 100)}%`,
+                            width: `${Math.max(8, Math.min(100 - (voiceWin.offset / durTotal) * 100, (voiceWin.tlDur / durTotal) * 100))}%`,
+                          }}
+                          className={`absolute top-0.5 bottom-0.5 rounded-md px-2 flex items-center justify-between text-[10px] font-semibold transition-colors overflow-hidden border ${
+                            voiceWin.muted
+                              ? 'bg-zinc-700/70 border-zinc-600 text-zinc-300 line-through'
+                              : 'bg-blue-600/85 hover:bg-blue-500 border-blue-400/50 text-white'
+                          }`}
+                        >
+                          <span className="truncate">{voiceName}</span>
+                          <span className="font-mono-tabular text-[9px] opacity-90 shrink-0 ml-1.5">
+                            {voiceWin.tlDur.toFixed(1)}s
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* T1 Subtitle Lane (Tap to add subtitle) */}
@@ -855,7 +943,11 @@ export const TimelinePanel: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => selectTransitionOnTimeline(tr.id, i)}
-                                title={`Edit transition into Clip ${i + 1} (${tr.transition?.type || 'cut'})`}
+                                title={`Edit transition into Clip ${i + 1} (${
+                                  tr.transition?.type === 'custom'
+                                    ? transVault[tr.transition.customId || '']?.name || 'Custom'
+                                    : tr.transition?.type || 'cut'
+                                })`}
                                 aria-label={`Edit transition into Clip ${i + 1}`}
                                 className="group relative z-20 h-full w-6 shrink-0 flex items-center justify-center"
                               >
@@ -889,6 +981,8 @@ export const TimelinePanel: React.FC = () => {
                                       ? '›'
                                       : tr.transition?.type === 'wipeUp'
                                       ? '▲'
+                                      : tr.transition?.type === 'custom'
+                                      ? '◈'
                                       : '│'}
                                   </span>
                                 </span>
@@ -974,19 +1068,6 @@ export const TimelinePanel: React.FC = () => {
                     </>
                   )}
                 </div>
-
-                {/* Audio Volume Bar Strip */}
-                {audioLabel && (
-                  <div className="h-5 px-1 py-0.5">
-                    <button
-                      type="button"
-                      onClick={() => openEditorPanel('audio')}
-                      className="w-full h-full rounded bg-amber-500/20 text-[9px] font-mono-tabular text-amber-700 dark:text-amber-300 px-2 text-left truncate"
-                    >
-                      {audioLabel}
-                    </button>
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -1032,7 +1113,9 @@ export const TimelinePanel: React.FC = () => {
                           })`,
                         }}
                       >
-                        {(tr.card?.headline || 'CARD').slice(0, 14)}
+                        {tr.card?.layout === 'visual'
+                          ? (tr.label || 'Visual').slice(0, 14)
+                          : (tr.card?.headline || tr.label || 'CARD').slice(0, 14)}
                       </div>
                     ) : meta?.thumbUrl ? (
                       <img src={meta.thumbUrl} alt={tr.label} className="w-full h-full object-cover" />

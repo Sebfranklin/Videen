@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { OverlayKind } from '../types/studio';
+import { OverlayAnim, OverlayKind } from '../types/studio';
 import { extractJsonPayload } from '../engine/aiBridge';
 import { emptyProject } from '../engine/renderer';
 import { DEFAULT_VAULT } from '../engine/sandboxFx';
@@ -294,7 +294,7 @@ export const Modals: React.FC = () => {
               </button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto studio-scroll pb-safe">
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block text-xs text-zinc-500 mb-1">Style</label>
                   <select
@@ -305,24 +305,50 @@ export const Modals: React.FC = () => {
                         if (o) o.kind = e.target.value as OverlayKind;
                       })
                     }
-                    className="w-full h-10 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                    className="w-full h-10 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
                   >
-                    <option value="pill">Badge Box</option>
-                    <option value="watermark">Watermark</option>
+                    <option value="headline">Headline</option>
+                    <option value="editorial">Editorial Card</option>
                     <option value="lower3rd">Lower-Third</option>
+                    <option value="pill">Tag Pill</option>
+                    <option value="watermark">Watermark</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1">Motion</label>
+                  <select
+                    value={overlay.anim || 'springLand'}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        const o = d.overlays.find((x) => x.id === overlay.id);
+                        if (o) o.anim = e.target.value as OverlayAnim;
+                      })
+                    }
+                    className="w-full h-10 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                  >
+                    <option value="springLand">Spring Land</option>
+                    <option value="maskSlide">Mask Slide</option>
+                    <option value="kineticPop">Kinetic Pop</option>
+                    <option value="glide">Glide</option>
+                    <option value="fade">Fade</option>
+                    <option value="none">None</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs text-zinc-500 mb-1">Size</label>
                   <input
                     type="number"
-                    min={12}
-                    max={72}
+                    min={overlay.kind === 'watermark' ? 16 : 26}
+                    max={overlay.kind === 'watermark' ? 44 : 84}
                     value={overlay.size}
                     onChange={(e) =>
                       updateProject((d) => {
                         const o = d.overlays.find((x) => x.id === overlay.id);
-                        if (o) o.size = Math.max(12, Math.min(72, Number(e.target.value) || 22));
+                        if (o) {
+                          const lo = o.kind === 'watermark' ? 16 : 26;
+                          const hi = o.kind === 'watermark' ? 44 : 84;
+                          o.size = Math.max(lo, Math.min(hi, Number(e.target.value) || 38));
+                        }
                       })
                     }
                     className="w-full h-10 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
@@ -331,7 +357,7 @@ export const Modals: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs text-zinc-500 mb-1">Text</label>
+                <label className="block text-xs text-zinc-500 mb-1">Headline Text</label>
                 <input
                   type="text"
                   value={overlay.text}
@@ -344,6 +370,24 @@ export const Modals: React.FC = () => {
                   className="w-full h-10 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm"
                 />
               </div>
+
+              {overlay.kind !== 'watermark' && (
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1">Subtext (optional)</label>
+                  <input
+                    type="text"
+                    value={overlay.subtext || ''}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        const o = d.overlays.find((x) => x.id === overlay.id);
+                        if (o) o.subtext = e.target.value;
+                      }, false)
+                    }
+                    placeholder="Supporting editorial line..."
+                    className="w-full h-9 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-4 gap-2">
                 {(['x', 'y', 'start', 'end'] as const).map((k) => (

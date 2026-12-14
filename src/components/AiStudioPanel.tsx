@@ -38,16 +38,20 @@ import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
 
 const STARTER_PROMPTS = [
-  'Give Clip 1 a warm cinema look and slow zoom',
-  'Make the pacing punchier with fast fades',
-  'Add karaoke captions placed in a calm white-space spot',
-  'Create soft blue glowing snow and apply it',
+  'Create a 3-scene motion graphics video with custom animations and bold headlines',
+  'Design a custom zoom-bounce animation and show me a sample to review first',
+  'Sharpen pacing with expoOut curves, directional transitions, and balanced audio fades',
+  'Adapt this project responsively for 16:9 widescreen without clipping overlays',
 ];
 
 export const AiStudioPanel: React.FC = () => {
   const {
     project,
     fxVault,
+    animVault,
+    transVault,
+    reviewBeforeApply,
+    selectedTrackId,
     chatLog,
     aiBusy,
     activeModal,
@@ -61,6 +65,7 @@ export const AiStudioPanel: React.FC = () => {
     modelsLoading,
     modelsError,
     setByok,
+    setReviewBeforeApply,
     fetchModels,
     setAiSubTab,
     setChatFullScreen,
@@ -74,6 +79,9 @@ export const AiStudioPanel: React.FC = () => {
     clearAiRefs,
     sendAiPrompt,
     attachFilesToChat,
+    tweakProposalParam,
+    commitAiProposal,
+    dismissAiProposal,
     renderEntryVideo,
     clearChat,
     jumpToClipEdit,
@@ -82,7 +90,10 @@ export const AiStudioPanel: React.FC = () => {
     setActiveModal,
     setEditingCustomFxId,
     deleteCustomFx,
+    deleteCustomAnim,
+    deleteCustomTrans,
     resetDisabledCustomFx,
+    updateProject,
     undo,
     redo,
     undoCount,
@@ -93,17 +104,30 @@ export const AiStudioPanel: React.FC = () => {
   const [input, setInput] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFxDrawer, setShowFxDrawer] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<'fx' | 'anims' | 'trans'>('fx');
   const [showRefPicker, setShowRefPicker] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [modelFilter, setModelFilter] = useState('');
   const [modelOpen, setModelOpen] = useState(false);
   const [attachBusy, setAttachBusy] = useState(false);
+  const [pasteSkillOpen, setPasteSkillOpen] = useState(false);
+  const [pasteSkillDraft, setPasteSkillDraft] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const copyPromptText = async (id: string, text: string) => {
+    const ok = await copyRawText(text);
+    if (!ok) return;
+    setCopiedMsgId(id);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedMsgId(null), 1600);
+  };
 
   useEffect(() => {
     const el = feedRef.current;
@@ -167,7 +191,25 @@ export const AiStudioPanel: React.FC = () => {
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
+  const handleApplyPastedSkill = () => {
+    const clean = pasteSkillDraft.trim();
+    if (!clean) return;
+    const heading = clean.match(/^#\s+(.+)$/m)?.[1]?.trim();
+    const slug = (heading || `pasted-skill-${skills.length + 1}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+    addSkill(`${slug || 'custom-skill'}.md`, clean);
+    setPasteSkillDraft('');
+    setPasteSkillOpen(false);
+    notify('Added pasted skill locally');
+  };
+
   const fxKeys = Object.keys(fxVault);
+  const animKeys = Object.keys(animVault);
+  const transKeys = Object.keys(transVault);
+  const totalLibraryCount = fxKeys.length + animKeys.length + transKeys.length;
   const enabledSkillCount = skills.filter((s) => s.enabled).length;
 
   const innerContent = (
@@ -340,9 +382,9 @@ export const AiStudioPanel: React.FC = () => {
                 >
                   <span className="inline-flex items-center gap-2">
                     <Code className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Custom JS Effects</span>
+                    <span>Saved Library</span>
                   </span>
-                  <span className="font-mono-tabular text-[11px] text-zinc-400">{fxKeys.length}</span>
+                  <span className="font-mono-tabular text-[11px] text-zinc-400">{totalLibraryCount}</span>
                 </button>
 
                 <button
@@ -404,69 +446,235 @@ export const AiStudioPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Custom FX Vault Drawer */}
+      {/* Saved Custom Library Drawer (Effects | Animations | Transitions) */}
       {showFxDrawer ? (
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Sandboxed Canvas2D shaders available to every clip.
-            </p>
-            <button
-              type="button"
-              onClick={resetDisabledCustomFx}
-              className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset</span>
-            </button>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3 text-xs">
+              {(
+                [
+                  { id: 'fx', label: `Effects (${fxKeys.length})` },
+                  { id: 'anims', label: `Animations (${animKeys.length})` },
+                  { id: 'trans', label: `Transitions (${transKeys.length})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setLibraryTab(tab.id)}
+                  className={`pb-1 font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                    libraryTab === tab.id
+                      ? 'border-blue-600 text-zinc-900 dark:text-zinc-100'
+                      : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            {libraryTab === 'fx' && (
+              <button
+                type="button"
+                onClick={resetDisabledCustomFx}
+                className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-white shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
 
-          <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
-            {fxKeys.map((k) => (
-              <div key={k} className="flex items-center justify-between py-2.5 gap-2">
-                <span className="text-xs font-mono-tabular text-zinc-800 dark:text-zinc-200 truncate">{k}</span>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCustomFxId(k);
-                      setActiveModal('customFx');
-                    }}
-                    className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteCustomFx(k)}
-                    aria-label={`Delete ${k}`}
-                    className="p-1 text-zinc-400 hover:text-red-500"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+          {libraryTab === 'fx' && (
+            <>
+              <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+                {fxKeys.map((k) => (
+                  <div key={k} className="flex items-center justify-between py-2.5 gap-2">
+                    <span className="text-xs font-mono-tabular text-zinc-800 dark:text-zinc-200 truncate">{k}</span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {project.tracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetId = selectedTrackId || project.tracks[0]?.id;
+                            const def = fxVault[k];
+                            if (!targetId || !def) return;
+                            updateProject((d) => {
+                              d.customFx[k] = structuredClone(def);
+                              const tr = d.tracks.find((x) => x.id === targetId);
+                              if (tr) {
+                                tr.fx = [...(tr.fx || []).filter((f) => f.id !== k), { id: k, params: structuredClone(def.params || {}) }];
+                              }
+                            });
+                            notify(`Applied "${k}" to clip`);
+                          }}
+                          className="text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                        >
+                          Apply
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCustomFxId(k);
+                          setActiveModal('customFx');
+                        }}
+                        className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteCustomFx(k)}
+                        aria-label={`Delete ${k}`}
+                        className="p-1 text-zinc-400 hover:text-red-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingCustomFxId(null);
-              setActiveModal('customFx');
-            }}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Write New Sandboxed Effect</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingCustomFxId(null);
+                  setActiveModal('customFx');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Write New Sandboxed Effect</span>
+              </button>
+            </>
+          )}
+
+          {libraryTab === 'anims' && (
+            <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+              {animKeys.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-4">Ask the AI to create a custom animation to save it here.</p>
+              ) : (
+                animKeys.map((k) => {
+                  const def = animVault[k];
+                  return (
+                    <div key={k} className="flex items-center justify-between py-2.5 gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                          {def.name || k}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 truncate">
+                          {def.description || `${def.ease} · ${def.keyframes?.length ? `${def.keyframes.length} keyframes` : '2-point curve'}`}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {project.tracks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetId = selectedTrackId || project.tracks[0]?.id;
+                              if (!targetId) return;
+                              updateProject((d) => {
+                                d.customAnims = d.customAnims || {};
+                                d.customAnims[k] = structuredClone(def);
+                                const tr = d.tracks.find((x) => x.id === targetId);
+                                if (tr) {
+                                  tr.anim = {
+                                    ease: def.ease,
+                                    from: structuredClone(def.from),
+                                    to: structuredClone(def.to),
+                                    customId: k,
+                                    ...(def.keyframes ? { keyframes: structuredClone(def.keyframes) } : {}),
+                                    ...(def.pulse ? { pulse: structuredClone(def.pulse) } : {}),
+                                  };
+                                }
+                              });
+                              notify(`Applied animation "${def.name || k}"`);
+                            }}
+                            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                          >
+                            Apply to Clip
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteCustomAnim(k)}
+                          aria-label={`Delete animation ${k}`}
+                          className="p-1 text-zinc-400 hover:text-red-500"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {libraryTab === 'trans' && (
+            <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+              {transKeys.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-4">Ask the AI to create a custom transition to save it here.</p>
+              ) : (
+                transKeys.map((k) => {
+                  const def = transVault[k];
+                  return (
+                    <div key={k} className="flex items-center justify-between py-2.5 gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                          {def.name || k}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 font-mono-tabular truncate">
+                          {def.clipShape} · {def.sec}s · {def.ease}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {project.tracks.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetId =
+                                selectedTrackId && selectedTrackId !== project.tracks[0]?.id
+                                  ? selectedTrackId
+                                  : project.tracks[1]?.id;
+                              if (!targetId) return;
+                              updateProject((d) => {
+                                d.customTransitions = d.customTransitions || {};
+                                d.customTransitions[k] = structuredClone(def);
+                                const tr = d.tracks.find((x) => x.id === targetId);
+                                if (tr) {
+                                  tr.transition = { type: 'custom', sec: def.sec, customId: k };
+                                }
+                              });
+                              notify(`Applied transition "${def.name || k}"`);
+                            }}
+                            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                          >
+                            Apply to Cut
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteCustomTrans(k)}
+                          aria-label={`Delete transition ${k}`}
+                          className="p-1 text-zinc-400 hover:text-red-500"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
         </div>
       ) : aiSubTab === 'skills' ? (
-        /* Clean, Unboxed Skills.md System Prompt Editor */
+        /* Clean, Unboxed Skills.md System Prompt Editor (Client-Side Only) */
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Active markdown skills are injected directly into the AI system prompt.
+              Built-in spatial &amp; anti-slop craft rules stay active; your local markdown skills layer on top.
             </p>
             <div className="flex items-center gap-3 shrink-0">
               <button
@@ -478,6 +686,14 @@ export const AiStudioPanel: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={() => setPasteSkillOpen((o) => !o)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white whitespace-nowrap"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span>Paste Skill</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => addSkill(`skill-${skills.length + 1}.md`, '# Custom Skill\n- ')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
               >
@@ -486,6 +702,39 @@ export const AiStudioPanel: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {pasteSkillOpen && (
+            <div className="py-2.5 border-y border-zinc-200/70 dark:border-zinc-800/70 space-y-2">
+              <textarea
+                rows={4}
+                value={pasteSkillDraft}
+                onChange={(e) => setPasteSkillDraft(e.target.value)}
+                placeholder="Paste any SKILL.md markdown instructions here (saved locally in browser)..."
+                aria-label="Paste markdown skill"
+                className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 resize-y focus:outline-none focus:ring-1 focus:ring-blue-500/60"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasteSkillOpen(false);
+                    setPasteSkillDraft('');
+                  }}
+                  className="px-2.5 py-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!pasteSkillDraft.trim()}
+                  onClick={handleApplyPastedSkill}
+                  className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold"
+                >
+                  Save Skill Locally
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
             {skills.map((sk) => (
@@ -861,10 +1110,11 @@ export const AiStudioPanel: React.FC = () => {
                 </div>
               </div>
             ) : (
-              chatLog.map((m) => {
+              chatLog.map((m, idx) => {
                 if (m.kind === 'me') {
+                  const isCopied = copiedMsgId === m.id;
                   return (
-                    <div key={m.id} className="flex justify-end">
+                    <div key={m.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-blue-600 text-white px-3.5 py-2 text-[13px] leading-relaxed space-y-1">
                         {m.refs && m.refs.length > 0 && (
                           <div className="flex flex-wrap gap-1 text-[10px] text-blue-100/95">
@@ -877,32 +1127,97 @@ export const AiStudioPanel: React.FC = () => {
                         )}
                         <div>{m.text}</div>
                       </div>
+                      <div className="flex items-center gap-3 px-1 text-[11px] text-zinc-400">
+                        <button
+                          type="button"
+                          onClick={() => void copyPromptText(m.id, m.text)}
+                          className="inline-flex items-center gap-1 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
+                        >
+                          {isCopied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                          <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={aiBusy}
+                          onClick={() => void sendAiPrompt(m.text, null, { refs: m.refs || [] })}
+                          className="inline-flex items-center gap-1 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Retry</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 }
 
                 if (m.kind === 'ai') {
+                  let prevMe: (typeof chatLog)[number] | undefined;
+                  for (let k = idx - 1; k >= 0; k--) {
+                    if (chatLog[k].kind === 'me') {
+                      prevMe = chatLog[k];
+                      break;
+                    }
+                  }
+                  const retryText = m.retryPrompt || prevMe?.text || '';
+                  const retryRefs = m.retryRefs ?? prevMe?.refs ?? [];
+                  const errCopyId = `${m.id}_prompt`;
+                  const isPromptCopied = copiedMsgId === errCopyId;
+
                   return (
-                    <div key={m.id} className="space-y-1.5 text-[13px] leading-relaxed">
+                    <div key={m.id} className="space-y-2 text-[13px] leading-relaxed">
                       <p className={m.err ? 'text-red-600 dark:text-red-400' : 'text-zinc-800 dark:text-zinc-200'}>
                         {m.text}
                       </p>
-                      {m.status === 'clipboard' && (
-                        <div className="flex items-center gap-4 text-xs pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => copyBriefText()}
-                            className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
-                          >
-                            Copy brief for external AI
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setActiveModal('pasteAi')}
-                            className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
-                          >
-                            Paste JSON reply
-                          </button>
+                      {(m.err || m.status === 'clipboard') && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs pt-0.5">
+                          {retryText && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={aiBusy}
+                                onClick={() =>
+                                  void sendAiPrompt(retryText, null, {
+                                    refs: retryRefs,
+                                    replaceErrorId: m.id,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-semibold transition-colors"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Retry</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void copyPromptText(errCopyId, retryText)}
+                                className="inline-flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white font-medium"
+                              >
+                                {isPromptCopied ? (
+                                  <Check className="w-3 h-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>{isPromptCopied ? 'Copied prompt' : 'Copy prompt'}</span>
+                              </button>
+                            </>
+                          )}
+                          {m.status === 'clipboard' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => copyBriefText(retryText || undefined)}
+                                className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                              >
+                                Copy brief for external AI
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveModal('pasteAi')}
+                                className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+                              >
+                                Paste JSON reply
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -936,9 +1251,37 @@ export const AiStudioPanel: React.FC = () => {
                 }
 
                 return (
-                  <div key={m.id} className="space-y-1">
+                  <div key={m.id} className="space-y-1.5">
                     {m.text && (
                       <p className="text-[13px] leading-relaxed text-zinc-800 dark:text-zinc-100">{m.text}</p>
+                    )}
+                    {m.scratchpad && (m.scratchpad.inspect || m.scratchpad.plan || m.scratchpad.critique) && (
+                      <details className="group border-l border-zinc-200 dark:border-zinc-800 pl-2.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <summary className="cursor-pointer select-none inline-flex items-center gap-1 hover:text-zinc-800 dark:hover:text-zinc-200">
+                          <ChevronDown className="w-3 h-3 transition-transform group-open:rotate-180" />
+                          <span>Director scratchpad</span>
+                        </summary>
+                        <div className="mt-1.5 space-y-1 leading-relaxed">
+                          {m.scratchpad.inspect && (
+                            <p>
+                              <strong className="font-medium text-zinc-700 dark:text-zinc-300">Inspect:</strong>{' '}
+                              {m.scratchpad.inspect}
+                            </p>
+                          )}
+                          {m.scratchpad.plan && (
+                            <p>
+                              <strong className="font-medium text-zinc-700 dark:text-zinc-300">Plan:</strong>{' '}
+                              {m.scratchpad.plan}
+                            </p>
+                          )}
+                          {m.scratchpad.critique && (
+                            <p>
+                              <strong className="font-medium text-zinc-700 dark:text-zinc-300">Self-check:</strong>{' '}
+                              {m.scratchpad.critique}
+                            </p>
+                          )}
+                        </div>
+                      </details>
                     )}
                     <ChatClipPlayer
                       entry={m}
@@ -949,6 +1292,10 @@ export const AiStudioPanel: React.FC = () => {
                       }}
                       onRenderVideo={() => renderEntryVideo(m.id)}
                       onFollowUp={handleFollowUp}
+                      onSendChoice={(choice) => void sendAiPrompt(choice)}
+                      onTweakParam={(key, val) => tweakProposalParam(m.id, key, val)}
+                      onCommitProposal={(saveOnly) => commitAiProposal(m.id, saveOnly)}
+                      onDismissProposal={() => dismissAiProposal(m.id)}
                       onUndo={undo}
                     />
                   </div>
@@ -1114,8 +1461,8 @@ export const AiStudioPanel: React.FC = () => {
               </button>
             </div>
 
-            {/* Model picker */}
-            <div className="flex items-center gap-2 px-1">
+            {/* Model picker + Review First Mode Toggle */}
+            <div className="flex items-center justify-between gap-2 px-1">
               <div className="relative" ref={modelRef}>
                 <button
                   type="button"
@@ -1126,10 +1473,10 @@ export const AiStudioPanel: React.FC = () => {
                   aria-label="Choose the AI model"
                   data-help-title="Choose the model"
                   data-help-desc="Pick which model edits your video. Your choice is saved for next time."
-                  className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white disabled:opacity-40 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white disabled:opacity-40 transition-colors"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                  <span className="truncate max-w-[150px]">
+                  <span className="truncate max-w-[140px]">
                     {AI_MODELS.find((m) => m.id === byok.model)?.label || byok.model}
                   </span>
                   <ChevronDown className="w-3 h-3 shrink-0" />
@@ -1162,9 +1509,35 @@ export const AiStudioPanel: React.FC = () => {
                   </div>
                 )}
               </div>
-              <span className="text-[10px] text-zinc-400 truncate">
-                Images → clips · audio → voice or music
-              </span>
+
+              <div
+                className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] shrink-0"
+                role="group"
+                aria-label="Apply mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => setReviewBeforeApply(false)}
+                  className={`px-2 py-0.5 rounded-md font-medium whitespace-nowrap transition-colors ${
+                    !reviewBeforeApply
+                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  Auto Apply
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReviewBeforeApply(true)}
+                  className={`px-2 py-0.5 rounded-md font-medium whitespace-nowrap transition-colors ${
+                    reviewBeforeApply
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  Review First
+                </button>
+              </div>
             </div>
           </div>
         </>

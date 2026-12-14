@@ -1,12 +1,23 @@
 export type AspectRatio = '9:16' | '1:1' | '16:9' | '5:4';
 export type FitMode = 'cover' | 'contain' | 'contain-blur';
 export type LookMode = 'none' | 'cinema' | 'vivid' | 'warm' | 'royal' | 'noir';
-export type EaseMode = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'spring' | 'bounce';
-export type TransitionType = 'cut' | 'fade' | 'flash' | 'slideLeft' | 'zoom' | 'wipeUp';
+export type EaseMode = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'spring' | 'bounce' | 'expoOut' | 'expoIn';
+export type TransitionType = 'cut' | 'fade' | 'flash' | 'slideLeft' | 'zoom' | 'wipeUp' | 'custom';
 export type CaptionPreset = 'classic' | 'karaoke' | 'outline' | 'minimal' | 'breaking';
 export type CaptionAnim = 'pop' | 'fade' | 'slideUp' | 'none';
-export type OverlayKind = 'pill' | 'watermark' | 'lower3rd';
-export type CardLayout = 'center' | 'editorial' | 'bold';
+export type OverlayKind = 'pill' | 'watermark' | 'lower3rd' | 'headline' | 'editorial';
+export type OverlayAnim = 'springLand' | 'maskSlide' | 'kineticPop' | 'glide' | 'fade' | 'none';
+export type CardLayout = 'center' | 'editorial' | 'bold' | 'visual';
+export type CustomTransShape =
+  | 'none'
+  | 'wipeLeft'
+  | 'wipeRight'
+  | 'wipeUp'
+  | 'wipeDown'
+  | 'circleIris'
+  | 'splitH'
+  | 'splitV'
+  | 'diagonal';
 
 export interface AnimFrame {
   scale: number;
@@ -16,15 +27,59 @@ export interface AnimFrame {
   opacity: number;
 }
 
+export interface AnimKeyframe {
+  at: number; // normalized 0..1
+  scale?: number;
+  x?: number;
+  y?: number;
+  rot?: number;
+  opacity?: number;
+  ease?: EaseMode;
+}
+
+export interface AnimPulse {
+  freq?: number;
+  ampX?: number;
+  ampY?: number;
+  ampScale?: number;
+  ampRot?: number;
+}
+
+export interface CustomAnimDef {
+  name: string;
+  description?: string;
+  ease: EaseMode;
+  from: AnimFrame;
+  to: AnimFrame;
+  keyframes?: AnimKeyframe[];
+  pulse?: AnimPulse;
+}
+
+export interface CustomTransDef {
+  name: string;
+  description?: string;
+  sec: number;
+  ease: EaseMode;
+  prev?: Partial<AnimFrame>;
+  next?: Partial<AnimFrame>;
+  clipShape?: CustomTransShape;
+  flashColor?: string;
+  flashPeak?: number;
+}
+
 export interface ClipAnim {
   ease: EaseMode;
   from: AnimFrame;
   to: AnimFrame;
+  customId?: string;
+  keyframes?: AnimKeyframe[];
+  pulse?: AnimPulse;
 }
 
 export interface TransitionConfig {
   type: TransitionType;
   sec: number;
+  customId?: string;
 }
 
 export interface FxInstance {
@@ -53,6 +108,9 @@ export interface Track {
   out?: number;
   speed?: number;
   vol?: number;
+  audioMuted?: boolean;
+  audioFadeIn?: number;
+  audioFadeOut?: number;
   fit: FitMode;
   look: LookMode;
   brightness: number;
@@ -63,10 +121,18 @@ export interface Track {
   card?: CardConfig;
 }
 
+export interface OverlayResponsiveSlot {
+  x?: number;
+  y?: number;
+  size?: number;
+  kind?: OverlayKind;
+}
+
 export interface OverlayItem {
   id: string;
   kind: OverlayKind;
   text: string;
+  subtext?: string;
   x: number;
   y: number;
   start: number;
@@ -74,6 +140,8 @@ export interface OverlayItem {
   size: number;
   color: string;
   bg: string;
+  anim?: OverlayAnim;
+  responsive?: Partial<Record<AspectRatio, OverlayResponsiveSlot>>;
 }
 
 export interface CaptionStyle {
@@ -99,6 +167,12 @@ export interface VoiceTrack {
   vol: number;
   offset: number;
   fade: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  in?: number;
+  out?: number;
+  speed?: number;
+  muted?: boolean;
 }
 
 export interface BgmTrack {
@@ -106,6 +180,13 @@ export interface BgmTrack {
   vol: number;
   duck: boolean;
   loop: boolean;
+  offset?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  in?: number;
+  out?: number;
+  speed?: number;
+  muted?: boolean;
 }
 
 export interface CustomFxDef {
@@ -129,6 +210,21 @@ export interface WhiteSpaceScan {
   recommendedInk: '#FFFFFF' | '#0F172A';
 }
 
+export interface FreeSpaceRect {
+  zone: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  centerX: number;
+  centerY: number;
+  maxWidthFrac: number;
+  avgLum: number;
+  recommendedInk: '#FFFFFF' | '#0F172A';
+  needsScrim: boolean;
+  score: number;
+}
+
 export interface SceneNote {
   name?: string;
   brightness?: string;
@@ -139,6 +235,8 @@ export interface SceneNote {
   safeZones?: string[];
   subjectZones?: string[];
   avoidRects?: SpatialAvoidRect[];
+  freeRects?: FreeSpaceRect[];
+  videoSampled?: number;
   whiteSpace?: WhiteSpaceScan;
   desc?: string;
   mood?: string;
@@ -188,6 +286,8 @@ export interface Project {
     items: CaptionItem[];
   };
   customFx: Record<string, CustomFxDef>;
+  customAnims?: Record<string, CustomAnimDef>;
+  customTransitions?: Record<string, CustomTransDef>;
   notes: Record<string, SceneNote>;
 }
 
@@ -227,14 +327,49 @@ export interface FocusSpan {
   label?: string;
 }
 
+export interface AiScratchpad {
+  inspect: string;
+  plan: string;
+  critique: string;
+}
+
+export interface AiTweakParam {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  target: 'anim' | 'trans' | 'fx' | 'overlay' | 'track';
+  id?: string;
+  field: string;
+}
+
+export interface AiProposalData {
+  raw: string;
+  mode: 'proposal' | 'apply';
+  question?: string;
+  choices?: string[];
+  tweakables?: AiTweakParam[];
+  previewKind?: 'anim' | 'transition' | 'fx' | 'scene';
+  createdCustomAnims?: string[];
+  createdCustomTransitions?: string[];
+  createdCustomFx?: string[];
+  stagedProject?: Project;
+  stagedFxVault?: Record<string, CustomFxDef>;
+  stagedAnimVault?: Record<string, CustomAnimDef>;
+  stagedTransVault?: Record<string, CustomTransDef>;
+}
+
 export interface AiChatEntry {
   id: string;
   kind: 'me' | 'ai' | 'req' | 'res';
   text: string;
   err?: boolean;
-  status?: 'working' | 'rendering' | 'done' | 'error' | 'clipboard';
+  status?: 'working' | 'rendering' | 'done' | 'error' | 'clipboard' | 'proposal';
   state?: 'ready' | 'copied' | 'done';
   tags?: string[];
+  scratchpad?: AiScratchpad;
   refs?: AiReference[];
   ratio?: AspectRatio;
   poster?: string;
@@ -242,6 +377,12 @@ export interface AiChatEntry {
   focusSpan?: FocusSpan;
   renderPct?: number;
   undone?: boolean;
+  question?: string;
+  choices?: string[];
+  proposal?: AiProposalData;
+  appliedFromProposal?: boolean;
+  retryPrompt?: string;
+  retryRefs?: AiReference[];
 }
 
 export interface SavedBlock {

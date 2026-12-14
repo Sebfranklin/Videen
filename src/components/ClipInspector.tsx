@@ -12,12 +12,15 @@ import {
   Play,
   Sliders,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { CardLayout, EaseMode, FitMode, LookMode, Track, TransitionType } from '../types/studio';
 import { ANIM_PRESETS } from '../engine/renderer';
-import { BUILTIN_FX, DEFAULT_VAULT } from '../engine/sandboxFx';
+import { BUILTIN_FX, DEFAULT_ANIM_VAULT, DEFAULT_TRANS_VAULT, DEFAULT_VAULT } from '../engine/sandboxFx';
 import { InspectorTab, useStudio } from '../hooks/useStudioStore';
+import { AudioWaveformEditor } from './AudioWaveformEditor';
 
 const FRAMING_OPTS: Array<{ id: FitMode; label: string }> = [
   { id: 'cover', label: 'Fill Screen' },
@@ -53,8 +56,9 @@ const TRANS_OPTS: Array<{ id: TransitionType; label: string }> = [
   { id: 'wipeUp', label: 'Wipe Up' },
 ];
 
-const INSPECTOR_TABS: Array<{ id: InspectorTab; label: string }> = [
+const INSPECTOR_TABS: Array<{ id: InspectorTab; label: string; videoOnly?: boolean }> = [
   { id: 'basics', label: 'Basics' },
+  { id: 'audio', label: 'Audio', videoOnly: true },
   { id: 'color', label: 'Color & Light' },
   { id: 'motion', label: 'Motion & Cut' },
   { id: 'fx', label: 'Effects' },
@@ -68,7 +72,10 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
   const {
     project,
     fxVault,
+    animVault,
+    transVault,
     assetMetaMap,
+    audioBufferCache,
     selectedTrackId,
     inspectorTab,
     playing,
@@ -86,6 +93,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
     deleteTrack,
     toggleAiRef,
     applyPastedSnippetToTrack,
+    saveCustomAnim,
     notify,
   } = useStudio();
 
@@ -97,11 +105,16 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
   const track = trackIndex >= 0 ? project.tracks[trackIndex] : null;
   if (!track) return null;
   const span = spans.find((sp) => sp.track.id === track.id);
+  const effectiveTab: InspectorTab =
+    inspectorTab === 'audio' && track.type !== 'video' ? 'basics' : inspectorTab;
 
   const isPinned = aiRefs.some((r) => r.trackId === track.id && (r.kind === 'clip' || r.kind === 'image'));
 
   const meta = track.asset ? assetMetaMap.get(track.asset) : undefined;
+  const clipAudioBuf = track.type === 'video' && track.asset ? audioBufferCache.get(track.asset) : undefined;
   const customFxAll = { ...DEFAULT_VAULT, ...fxVault, ...(project.customFx || {}) };
+  const customAnimsAll = { ...DEFAULT_ANIM_VAULT, ...animVault, ...(project.customAnims || {}) };
+  const customTransAll = { ...DEFAULT_TRANS_VAULT, ...transVault, ...(project.customTransitions || {}) };
   const activeFxIds = new Set((track.fx || []).map((f) => f.id));
 
   const patchTrack = (fn: (t: Track) => void, recordUndo = true) => {
@@ -239,8 +252,8 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
       {/* Horizontal Category Sub-Tabs */}
       <div className="flex items-center gap-1 px-3 border-b border-zinc-200/70 dark:border-zinc-800/70 overflow-x-auto no-scrollbar shrink-0">
-        {INSPECTOR_TABS.map((t) => {
-          const active = inspectorTab === t.id;
+        {INSPECTOR_TABS.filter((t) => !t.videoOnly || track.type === 'video').map((t) => {
+          const active = effectiveTab === t.id;
           return (
             <button
               key={t.id}
@@ -260,7 +273,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
 
       {/* Focused Tab Body */}
       <div className="flex-1 overflow-y-auto studio-scroll p-3.5 space-y-3.5">
-        {inspectorTab === 'basics' && (
+        {effectiveTab === 'basics' && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -461,18 +474,24 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-zinc-500 mb-1">Align</label>
+                    <label className="block text-[11px] text-zinc-500 mb-1">Scene Mode</label>
                     <select
                       value={track.card?.layout || 'center'}
                       onChange={(e) => patchTrack((t) => { t.card!.layout = e.target.value as CardLayout; })}
                       className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
                     >
-                      <option value="center">Center</option>
-                      <option value="editorial">Left</option>
-                      <option value="bold">Bold</option>
+                      <option value="center">Center Title</option>
+                      <option value="editorial">Left Editorial</option>
+                      <option value="bold">Bold Display</option>
+                      <option value="visual">Visual Only (No Title)</option>
                     </select>
                   </div>
                 </div>
+                {track.card?.layout === 'visual' && (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Title text is hidden in Visual Only mode — ideal for pure animated FX or overlays.
+                  </p>
+                )}
               </div>
             )}
 
@@ -523,7 +542,147 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           </>
         )}
 
-        {inspectorTab === 'color' && (
+        {effectiveTab === 'audio' && track.type === 'video' && (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  Clip Audio Trim &amp; Fades
+                </div>
+                <div className="text-[11px] text-zinc-500 font-mono-tabular">
+                  {clipAudioBuf
+                    ? `Source ${clipAudioBuf.duration.toFixed(1)}s · Speed ${track.speed ?? 1}×`
+                    : meta?.hasAudio
+                    ? 'Decoding audio waveform…'
+                    : 'No embedded audio detected in this video clip'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => patchTrack((t) => { t.audioMuted = !t.audioMuted; })}
+                className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  track.audioMuted
+                    ? 'bg-red-500/15 border-red-500/30 text-red-500'
+                    : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                {track.audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{track.audioMuted ? 'Muted' : 'Mute'}</span>
+              </button>
+            </div>
+
+            {clipAudioBuf && (
+              <AudioWaveformEditor
+                buffer={clipAudioBuf}
+                accentColor="#10B981"
+                inSec={track.in ?? 0}
+                outSec={track.out ?? clipAudioBuf.duration}
+                fadeIn={track.audioFadeIn ?? 0}
+                fadeOut={track.audioFadeOut ?? 0}
+                vol={track.vol ?? 1}
+                speed={track.speed ?? 1}
+                muted={Boolean(track.audioMuted)}
+                onChangeStart={saveUndoCheckpoint}
+                onChangeTrim={(nextIn, nextOut) =>
+                  patchTrack((t) => {
+                    t.in = nextIn;
+                    t.out = nextOut;
+                  }, false)
+                }
+                onChangeFades={(nextFi, nextFo) =>
+                  patchTrack((t) => {
+                    t.audioFadeIn = nextFi;
+                    t.audioFadeOut = nextFo;
+                  }, false)
+                }
+                onResetTrim={() =>
+                  patchTrack((t) => {
+                    t.in = 0;
+                    t.out = Number(clipAudioBuf.duration.toFixed(2));
+                    t.audioFadeIn = 0;
+                    t.audioFadeOut = 0;
+                  })
+                }
+              />
+            )}
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-300 mb-1 font-mono-tabular">
+                  Volume {Math.round((track.vol ?? 0) * 100)}%
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={track.vol ?? 0}
+                  onPointerDown={saveUndoCheckpoint}
+                  onChange={(e) => patchTrack((t) => { t.vol = Number(e.target.value); }, false)}
+                  className="w-full accent-emerald-500 mt-1.5"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-300 mb-1 font-mono-tabular">
+                  Fade In {(track.audioFadeIn ?? 0).toFixed(2)}s
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={4}
+                  step={0.05}
+                  value={track.audioFadeIn ?? 0}
+                  onPointerDown={saveUndoCheckpoint}
+                  onChange={(e) => patchTrack((t) => { t.audioFadeIn = Number(e.target.value); }, false)}
+                  className="w-full accent-emerald-500 mt-1.5"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-300 mb-1 font-mono-tabular">
+                  Fade Out {(track.audioFadeOut ?? 0).toFixed(2)}s
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={4}
+                  step={0.05}
+                  value={track.audioFadeOut ?? 0}
+                  onPointerDown={saveUndoCheckpoint}
+                  onChange={(e) => patchTrack((t) => { t.audioFadeOut = Number(e.target.value); }, false)}
+                  className="w-full accent-emerald-500 mt-1.5"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-zinc-500">Quick Fades</span>
+              <div className="flex items-center gap-1.5">
+                {[0, 0.25, 0.5, 1.0].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() =>
+                      patchTrack((t) => {
+                        t.audioFadeIn = sec;
+                        t.audioFadeOut = sec;
+                      })
+                    }
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-mono-tabular border whitespace-nowrap transition-colors ${
+                      Math.abs((track.audioFadeIn ?? 0) - sec) < 0.02 &&
+                      Math.abs((track.audioFadeOut ?? 0) - sec) < 0.02
+                        ? 'bg-emerald-600 border-emerald-600 text-white font-semibold'
+                        : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    {sec === 0 ? 'None' : `${sec}s`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {effectiveTab === 'color' && (
           <div className="space-y-3.5">
             <div>
               <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Color Filter</label>
@@ -585,10 +744,34 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           </div>
         )}
 
-        {inspectorTab === 'motion' && (
+        {effectiveTab === 'motion' && (
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Camera Motion</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">Camera Motion</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = 'anim_' + Date.now().toString(36).slice(-4);
+                    const cur = track.anim || {
+                      ease: 'expoOut' as EaseMode,
+                      from: { scale: 1, x: 0, y: 0, rot: 0, opacity: 1 },
+                      to: { scale: 1.08, x: 0, y: 0, rot: 0, opacity: 1 },
+                    };
+                    saveCustomAnim(id, {
+                      name: `${track.label || 'Clip'} Motion`,
+                      ease: cur.ease || 'expoOut',
+                      from: structuredClone(cur.from),
+                      to: structuredClone(cur.to),
+                      ...(cur.keyframes ? { keyframes: structuredClone(cur.keyframes) } : {}),
+                      ...(cur.pulse ? { pulse: structuredClone(cur.pulse) } : {}),
+                    });
+                  }}
+                  className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                >
+                  Save Motion Preset
+                </button>
+              </div>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {MOTION_OPTS.map((m) => (
                   <button
@@ -613,6 +796,36 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     {m.label}
                   </button>
                 ))}
+                {Object.entries(customAnimsAll).map(([aid, def]) => {
+                  const on = track.anim?.customId === aid;
+                  return (
+                    <button
+                      key={aid}
+                      type="button"
+                      onClick={() => {
+                        patchTrack((t) => {
+                          t.anim = {
+                            ease: def.ease,
+                            from: structuredClone(def.from),
+                            to: structuredClone(def.to),
+                            customId: aid,
+                            ...(def.keyframes ? { keyframes: structuredClone(def.keyframes) } : {}),
+                            ...(def.pulse ? { pulse: structuredClone(def.pulse) } : {}),
+                          };
+                        });
+                        notify(`Applied "${def.name || aid}"`);
+                        if (span) previewScene(span.start, span.start + Math.min(span.dur, 4));
+                      }}
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
+                        on
+                          ? 'bg-blue-600 border-blue-600 text-white'
+                          : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {def.name || aid}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -647,6 +860,31 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     </button>
                   );
                 })}
+                {Object.entries(customTransAll).map(([tid, def]) => {
+                  const on = track.transition?.type === 'custom' && track.transition?.customId === tid;
+                  return (
+                    <button
+                      key={tid}
+                      type="button"
+                      onClick={() => {
+                        patchTrack((t) => {
+                          t.transition = { type: 'custom', sec: def.sec || 0.34, customId: tid };
+                        });
+                        if (span) {
+                          const cut = span.start;
+                          previewScene(Math.max(0, cut - 0.3), cut + Math.max(0.2, def.sec || 0.34) + 0.3);
+                        }
+                      }}
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 border transition-colors ${
+                        on
+                          ? 'bg-blue-600 border-blue-600 text-white'
+                          : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {def.name || tid}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -677,10 +915,12 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                         }
                         className="w-full h-9 px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
                       >
+                        <option value="expoOut">Kinetic Decel (Expo)</option>
                         <option value="easeOut">Smooth Stop</option>
                         <option value="easeInOut">Gentle Both Ends</option>
                         <option value="spring">Spring Bounce</option>
                         <option value="bounce">Playful Bounce</option>
+                        <option value="expoIn">Whip In (Expo)</option>
                         <option value="linear">Steady Speed</option>
                         <option value="easeIn">Smooth Start</option>
                       </select>
@@ -744,7 +984,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
           </div>
         )}
 
-        {inspectorTab === 'fx' && (
+        {effectiveTab === 'fx' && (
           <div>
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-2">
               Tap effects to layer on this clip

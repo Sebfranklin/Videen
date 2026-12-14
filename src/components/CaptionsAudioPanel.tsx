@@ -1,9 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Layers, Mic, Music, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  Film,
+  Layers,
+  Mic,
+  Music,
+  Plus,
+  Square,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { CaptionAnim, CaptionPreset } from '../types/studio';
 import { findCalmOverlaySpot, formatTC, parseCaptionText } from '../engine/aiBridge';
-import { drawWaveform } from '../engine/audio';
+import { resolveBgmWindow, resolveVoiceWindow } from '../engine/audio';
 import { useStudio } from '../hooks/useStudioStore';
+import { AudioWaveformEditor } from './AudioWaveformEditor';
 
 const CAPTION_PRESETS: Array<{ id: CaptionPreset; label: string }> = [
   { id: 'classic', label: 'Classic Box' },
@@ -20,6 +32,8 @@ const CAPTION_ANIMS: Array<{ id: CaptionAnim; label: string }> = [
   { id: 'none', label: 'No Motion' },
 ];
 
+const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5];
+
 export interface CaptionsAudioPanelProps {
   initialSection?: 'captions' | 'audio' | 'overlays';
 }
@@ -27,12 +41,17 @@ export interface CaptionsAudioPanelProps {
 export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialSection = 'captions' }) => {
   const {
     project,
+    assets,
     assetMetaMap,
     audioBufferCache,
     totalDuration,
     playhead,
     updateProject,
+    saveUndoCheckpoint,
     pickAudioSlot,
+    attachAudioAsset,
+    saveAudioBlobToSlot,
+    openClipInspector,
     setSelectedOverlayId,
     setActiveModal,
     togglePlay,
@@ -45,15 +64,33 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   const [tapLines, setTapLines] = useState<string[]>([]);
   const [tapIdx, setTapIdx] = useState(0);
 
+  // Voiceover mic recording state
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recStreamRef = useRef<MediaStream | null>(null);
+  const recTimerRef = useRef<number | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+
   useEffect(() => {
     setSubPane(initialSection);
   }, [initialSection]);
 
+  useEffect(() => {
+    return () => {
+      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+      if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+        try {
+          mediaRecRef.current.stop();
+        } catch {}
+      }
+      recStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
   const capDirtyRef = useRef(false);
   const voiceInputRef = useRef<HTMLInputElement | null>(null);
   const bgmInputRef = useRef<HTMLInputElement | null>(null);
-  const voiceCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bgmCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     if (!capDirtyRef.current) {
@@ -80,14 +117,68 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   const bgm = project.audio.bgm;
   const voiceBuf = voice ? audioBufferCache.get(voice.asset) : undefined;
   const bgmBuf = bgm ? audioBufferCache.get(bgm.asset) : undefined;
+  const audioPoolAssets = assets.filter((a) => a.type === 'audio');
+  const videoAudioTracks = project.tracks
+    .map((tr, idx) => ({ tr, idx }))
+    .filter(({ tr }) => tr.type === 'video' && tr.asset && assetMetaMap.get(tr.asset)?.hasAudio);
 
-  useEffect(() => {
-    if (voiceBuf) drawWaveform(voiceCanvasRef.current, voiceBuf, '#2563EB');
-  }, [voiceBuf, voice, subPane]);
+  const voiceWin = voice
+    ? resolveVoiceWindow(voice, voiceBuf?.duration ?? assetMetaMap.get(voice.asset)?.duration ?? 10)
+    : null;
+  const bgmWin = bgm
+    ? resolveBgmWindow(bgm, bgmBuf?.duration ?? assetMetaMap.get(bgm.asset)?.duration ?? 30, Math.max(1, totalDuration))
+    : null;
 
-  useEffect(() => {
-    if (bgmBuf) drawWaveform(bgmCanvasRef.current, bgmBuf, '#EF4444');
-  }, [bgmBuf, bgm, subPane]);
+  const startVoiceRecording = async () => {
+    if (recording) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      notify('Microphone recording is not supported in this browser', true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recStreamRef.current = stream;
+      recChunksRef.current = [];
+      const mime =
+        ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((m) =>
+          MediaRecorder.isTypeSupported(m)
+        ) || '';
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      mediaRecRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data?.size) recChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        if (recTimerRef.current) {
+          window.clearInterval(recTimerRef.current);
+          recTimerRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        recStreamRef.current = null;
+        setRecording(false);
+        setRecSeconds(0);
+        const blob = new Blob(recChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        if (blob.size > 0) {
+          const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          await saveAudioBlobToSlot('voice', blob, `Voiceover ${stamp}.webm`);
+        }
+      };
+      rec.start(200);
+      setRecording(true);
+      setRecSeconds(0);
+      recTimerRef.current = window.setInterval(() => {
+        setRecSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      notify('Microphone permission denied', true);
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+      mediaRecRef.current.stop();
+    }
+  };
 
   const handleSaveCaptions = () => {
     capDirtyRef.current = false;
@@ -108,7 +199,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
       notify('Write your caption lines in the box first', true);
       return;
     }
-    const tot = voiceBuf ? Math.min(totalDuration, voiceBuf.duration) : totalDuration;
+    const tot = voiceWin ? Math.min(totalDuration, voiceWin.offset + voiceWin.tlDur) : totalDuration;
     const sp = tot / lines.length;
     const items = lines.map((text, i) => ({
       id: 'c' + (i + 1),
@@ -199,23 +290,28 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   const addSmartOverlay = () => {
     const id = 'o_' + Math.random().toString(36).slice(2, 6);
     const spot = findCalmOverlaySpot(project, playhead);
+    const stSec = Number(Math.max(0, playhead).toFixed(2));
+    const maxTotal = Math.max(stSec + 3.2, totalDuration || 10);
+    const enSec = Number(Math.min(maxTotal, stSec + 3.2).toFixed(2));
     updateProject((d) => {
       d.overlays.push({
         id,
-        kind: 'pill',
-        text: '@ROYALCUT',
+        kind: 'editorial',
+        text: 'KEY MOMENT',
+        subtext: 'Scene highlight',
         x: spot.x,
         y: spot.y,
-        start: 0,
-        end: 999,
-        size: 20,
+        start: stSec,
+        end: enSec,
+        size: 38,
         color: spot.color,
         bg: spot.bg,
+        anim: 'springLand',
       });
     });
     setSelectedOverlayId(id);
     setActiveModal('overlay');
-    notify('Placed badge in calm open spot');
+    notify(spot.zone ? `Placed editorial card in ${spot.zone}` : 'Placed editorial card in calm open spot');
   };
 
   return (
@@ -239,7 +335,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           type="button"
           onClick={() => setSubPane('audio')}
           data-help-title="Voice & Music"
-          data-help-desc="Add voiceover or background music and balance volume levels."
+          data-help-desc="Trim audio, adjust fade-in and fade-out, record voiceover, and balance volume levels."
           className={`pb-2 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             subPane === 'audio'
               ? 'border-blue-600 text-zinc-950 dark:text-white'
@@ -479,11 +575,15 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
         </div>
       </section>
 
-      {/* Audio Mixer Section */}
-      <section className={`space-y-3 ${subPane === 'audio' ? 'block' : 'hidden'}`}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">Voice &amp; Music</h2>
-          <span className="text-[11px] font-mono-tabular text-zinc-500">Auto-balance</span>
+      {/* Audio Mixer, Trim & Fade Studio Section */}
+      <section className={`space-y-4 ${subPane === 'audio' ? 'block' : 'hidden'}`}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Audio Studio
+          </h2>
+          <span className="text-[11px] font-mono-tabular text-zinc-500">
+            Timeline {formatTC(totalDuration)} · Drag handles to trim &amp; fade
+          </span>
         </div>
 
         <input
@@ -507,26 +607,72 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           }}
         />
 
-        {/* Voiceover */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-            <div className="flex items-center gap-2 min-w-0">
+        {/* VOICEOVER TRACK */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <Mic className="w-4 h-4 text-blue-500 shrink-0" />
-              <span className="text-xs font-medium truncate">
-                {voice ? assetMetaMap.get(voice.asset)?.name || 'Voiceover' : 'No voiceover added'}
-              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                  {voice ? assetMetaMap.get(voice.asset)?.name || 'Voiceover' : 'Voiceover'}
+                </div>
+                <div className="text-[11px] text-zinc-500 font-mono-tabular truncate">
+                  {voice && voiceWin
+                    ? `${voiceWin.muted ? 'Muted' : `${Math.round(voiceWin.vol * 100)}%`} · ${voiceWin.tlDur.toFixed(1)}s @ ${formatTC(voiceWin.offset)}`
+                    : 'No voiceover track'}
+                </div>
+              </div>
             </div>
+
             <div className="flex items-center gap-1.5 shrink-0">
+              {voice && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateProject((d) => {
+                      if (d.audio.voice) d.audio.voice.muted = !d.audio.voice.muted;
+                    })
+                  }
+                  aria-label={voice.muted ? 'Unmute voiceover' : 'Mute voiceover'}
+                  title={voice.muted ? 'Unmute' : 'Mute'}
+                  className={`min-h-[34px] w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                    voice.muted
+                      ? 'bg-red-500/15 border-red-500/30 text-red-500'
+                      : 'bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200'
+                  }`}
+                >
+                  {voice.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={recording ? stopVoiceRecording : startVoiceRecording}
+                data-help-title="Record Voiceover"
+                data-help-desc="Record narration directly from your microphone onto the voiceover track."
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  recording
+                    ? 'bg-red-600 text-white'
+                    : 'bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
+                }`}
+              >
+                {recording ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3 h-3 text-red-500" />}
+                <span className="font-mono-tabular">
+                  {recording ? `Stop (${formatTC(recSeconds)})` : 'Record'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => voiceInputRef.current?.click()}
-                data-help-title="Add Voiceover Audio"
-                data-help-desc="Upload a voice recording to play over your video."
-                className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-medium"
+                data-help-title="Upload Voiceover"
+                data-help-desc="Upload a voice recording file from your device."
+                className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-medium whitespace-nowrap shrink-0"
               >
                 <Upload className="w-3 h-3" />
-                <span>Pick</span>
+                <span>File</span>
               </button>
+
               {voice && (
                 <button
                   type="button"
@@ -544,91 +690,283 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             </div>
           </div>
 
-          {voiceBuf && (
-            <canvas
-              ref={voiceCanvasRef}
-              width={360}
-              height={32}
-              className="w-full h-8 rounded-lg bg-zinc-900 border border-zinc-800"
+          {!voice && audioPoolAssets.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-zinc-500 shrink-0">From library:</label>
+              <select
+                value=""
+                onChange={(e) => {
+                  const found = audioPoolAssets.find((a) => a.id === e.target.value);
+                  if (found) attachAudioAsset('voice', found);
+                }}
+                className="flex-1 h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+              >
+                <option value="">Choose imported audio…</option>
+                {audioPoolAssets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.duration.toFixed(1)}s)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {voice && voiceBuf && voiceWin && (
+            <AudioWaveformEditor
+              buffer={voiceBuf}
+              accentColor="#2563EB"
+              inSec={voiceWin.inSec}
+              outSec={voiceWin.outSec}
+              fadeIn={voiceWin.fadeIn}
+              fadeOut={voiceWin.fadeOut}
+              vol={voiceWin.vol}
+              speed={voiceWin.speed}
+              muted={voiceWin.muted}
+              onChangeStart={saveUndoCheckpoint}
+              onChangeTrim={(nextIn, nextOut) =>
+                updateProject((d) => {
+                  if (d.audio.voice) {
+                    d.audio.voice.in = nextIn;
+                    d.audio.voice.out = nextOut;
+                  }
+                }, false)
+              }
+              onChangeFades={(nextFi, nextFo) =>
+                updateProject((d) => {
+                  if (d.audio.voice) {
+                    d.audio.voice.fadeIn = nextFi;
+                    d.audio.voice.fade = nextFi;
+                    d.audio.voice.fadeOut = nextFo;
+                  }
+                }, false)
+              }
+              onResetTrim={() =>
+                updateProject((d) => {
+                  if (d.audio.voice) {
+                    d.audio.voice.in = 0;
+                    d.audio.voice.out = Number(voiceBuf.duration.toFixed(2));
+                    d.audio.voice.fadeIn = 0.08;
+                    d.audio.voice.fade = 0.08;
+                    d.audio.voice.fadeOut = 0.12;
+                  }
+                })
+              }
             />
           )}
 
-          {voice && (
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="block text-[11px] text-zinc-500 mb-1">
-                  Volume {Math.round((voice.vol ?? 1) * 100)}%
-                </label>
-                <input
-                  type="range"
-                  min={0}
-                  max={1.6}
-                  step={0.05}
-                  value={voice.vol ?? 1}
-                  onChange={(e) =>
-                    updateProject((d) => {
-                      if (d.audio.voice) d.audio.voice.vol = Number(e.target.value);
-                    }, false)
-                  }
-                  className="w-full accent-blue-600 mt-1.5"
-                />
+          {voice && voiceWin && (
+            <div className="space-y-2.5">
+              {/* Trim Start / Trim End / Timeline Delay */}
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Trim Start (s)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.max(0, voiceWin.outSec - 0.1)}
+                    step={0.1}
+                    value={voiceWin.inSec}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (!d.audio.voice) return;
+                        const maxIn = Math.max(0, (d.audio.voice.out ?? voiceWin.outSec) - 0.1);
+                        d.audio.voice.in = Math.max(0, Math.min(maxIn, Number(e.target.value) || 0));
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Trim End (s)</label>
+                  <input
+                    type="number"
+                    min={voiceWin.inSec + 0.1}
+                    max={voiceBuf ? Number(voiceBuf.duration.toFixed(2)) : 3600}
+                    step={0.1}
+                    value={voiceWin.outSec}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (!d.audio.voice) return;
+                        const maxD = voiceBuf ? voiceBuf.duration : 3600;
+                        d.audio.voice.out = Math.max((d.audio.voice.in ?? 0) + 0.1, Math.min(maxD, Number(e.target.value) || maxD));
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-zinc-500">Delay (s)</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateProject((d) => {
+                          if (d.audio.voice) d.audio.voice.offset = Number(playhead.toFixed(2));
+                        })
+                      }
+                      className="text-[10px] font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                    >
+                      At playhead
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={600}
+                    step={0.1}
+                    value={voiceWin.offset}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.voice) d.audio.voice.offset = Math.max(0, Number(e.target.value) || 0);
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] text-zinc-500 mb-1">Start Delay</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={120}
-                  step={0.1}
-                  value={voice.offset ?? 0}
-                  onChange={(e) =>
-                    updateProject((d) => {
-                      if (d.audio.voice) d.audio.voice.offset = Math.max(0, Number(e.target.value) || 0);
-                    })
-                  }
-                  className="w-full h-9 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
-                />
+
+              {/* Volume + Fade In + Fade Out */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                    Gain {Math.round(voiceWin.vol * 100)}%
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.6}
+                    step={0.05}
+                    value={voiceWin.vol}
+                    onPointerDown={saveUndoCheckpoint}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.voice) d.audio.voice.vol = Number(e.target.value);
+                      }, false)
+                    }
+                    className="w-full accent-blue-600 mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                    Fade In {voiceWin.fadeIn.toFixed(2)}s
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={5}
+                    step={0.05}
+                    value={voiceWin.fadeIn}
+                    onPointerDown={saveUndoCheckpoint}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.voice) {
+                          const v = Number(e.target.value);
+                          d.audio.voice.fadeIn = v;
+                          d.audio.voice.fade = v;
+                        }
+                      }, false)
+                    }
+                    className="w-full accent-blue-600 mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                    Fade Out {voiceWin.fadeOut.toFixed(2)}s
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={5}
+                    step={0.05}
+                    value={voiceWin.fadeOut}
+                    onPointerDown={saveUndoCheckpoint}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.voice) d.audio.voice.fadeOut = Number(e.target.value);
+                      }, false)
+                    }
+                    className="w-full accent-blue-600 mt-1"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] text-zinc-500 mb-1">Fade In</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={3}
-                  step={0.05}
-                  value={voice.fade ?? 0.08}
-                  onChange={(e) =>
-                    updateProject((d) => {
-                      if (d.audio.voice) d.audio.voice.fade = Math.max(0, Math.min(3, Number(e.target.value) || 0));
-                    })
-                  }
-                  className="w-full h-9 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
-                />
+
+              {/* Voice Speed */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500">Playback Speed</span>
+                <div className="flex items-center gap-1">
+                  {AUDIO_SPEEDS.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() =>
+                        updateProject((d) => {
+                          if (d.audio.voice) d.audio.voice.speed = sp;
+                        })
+                      }
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-mono-tabular border whitespace-nowrap transition-colors ${
+                        Math.abs(voiceWin.speed - sp) < 0.02
+                          ? 'bg-blue-600 border-blue-600 text-white font-semibold'
+                          : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Background Music */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-            <div className="flex items-center gap-2 min-w-0">
-              <Music className="w-4 h-4 text-red-500 shrink-0" />
-              <span className="text-xs font-medium truncate">
-                {bgm ? assetMetaMap.get(bgm.asset)?.name || 'Music track' : 'No background music'}
-              </span>
+        {/* BACKGROUND MUSIC TRACK */}
+        <div className="space-y-3 pt-3.5 border-t border-zinc-200/80 dark:border-zinc-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Music className="w-4 h-4 text-amber-500 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                  {bgm ? assetMetaMap.get(bgm.asset)?.name || 'Music track' : 'Background Music'}
+                </div>
+                <div className="text-[11px] text-zinc-500 font-mono-tabular truncate">
+                  {bgm && bgmWin
+                    ? `${bgmWin.muted ? 'Muted' : `${Math.round(bgmWin.vol * 100)}%`} · ${bgmWin.srcDur.toFixed(1)}s selection`
+                    : 'No background music'}
+                </div>
+              </div>
             </div>
+
             <div className="flex items-center gap-1.5 shrink-0">
+              {bgm && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateProject((d) => {
+                      if (d.audio.bgm) d.audio.bgm.muted = !d.audio.bgm.muted;
+                    })
+                  }
+                  aria-label={bgm.muted ? 'Unmute music' : 'Mute music'}
+                  title={bgm.muted ? 'Unmute' : 'Mute'}
+                  className={`min-h-[34px] w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                    bgm.muted
+                      ? 'bg-red-500/15 border-red-500/30 text-red-500'
+                      : 'bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200'
+                  }`}
+                >
+                  {bgm.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => bgmInputRef.current?.click()}
                 data-help-title="Add Background Music"
-                data-help-desc="Pick a music track to play softly behind your video."
-                className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-medium"
+                data-help-desc="Pick a music track to play behind your video."
+                className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-medium whitespace-nowrap shrink-0"
               >
                 <Upload className="w-3 h-3" />
-                <span>Pick</span>
+                <span>File</span>
               </button>
+
               {bgm && (
                 <button
                   type="button"
@@ -646,74 +984,337 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             </div>
           </div>
 
-          {bgmBuf && (
-            <canvas
-              ref={bgmCanvasRef}
-              width={360}
-              height={32}
-              className="w-full h-8 rounded-lg bg-zinc-900 border border-zinc-800"
+          {!bgm && audioPoolAssets.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-zinc-500 shrink-0">From library:</label>
+              <select
+                value=""
+                onChange={(e) => {
+                  const found = audioPoolAssets.find((a) => a.id === e.target.value);
+                  if (found) attachAudioAsset('bgm', found);
+                }}
+                className="flex-1 h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+              >
+                <option value="">Choose imported audio…</option>
+                {audioPoolAssets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.duration.toFixed(1)}s)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {bgm && bgmBuf && bgmWin && (
+            <AudioWaveformEditor
+              buffer={bgmBuf}
+              accentColor="#F59E0B"
+              inSec={bgmWin.inSec}
+              outSec={bgmWin.outSec}
+              fadeIn={bgmWin.fadeIn}
+              fadeOut={bgmWin.fadeOut}
+              vol={bgmWin.vol}
+              speed={bgmWin.speed}
+              muted={bgmWin.muted}
+              onChangeStart={saveUndoCheckpoint}
+              onChangeTrim={(nextIn, nextOut) =>
+                updateProject((d) => {
+                  if (d.audio.bgm) {
+                    d.audio.bgm.in = nextIn;
+                    d.audio.bgm.out = nextOut;
+                  }
+                }, false)
+              }
+              onChangeFades={(nextFi, nextFo) =>
+                updateProject((d) => {
+                  if (d.audio.bgm) {
+                    d.audio.bgm.fadeIn = nextFi;
+                    d.audio.bgm.fadeOut = nextFo;
+                  }
+                }, false)
+              }
+              onResetTrim={() =>
+                updateProject((d) => {
+                  if (d.audio.bgm) {
+                    d.audio.bgm.in = 0;
+                    d.audio.bgm.out = Number(bgmBuf.duration.toFixed(2));
+                    d.audio.bgm.fadeIn = 0.25;
+                    d.audio.bgm.fadeOut = 0.8;
+                  }
+                })
+              }
             />
           )}
 
-          {bgm && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-28 shrink-0">
-                <label className="block text-[11px] text-zinc-500 mb-1">
-                  Music {Math.round((bgm.vol ?? 0.2) * 100)}%
-                </label>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={bgm.vol ?? 0.2}
-                  onChange={(e) =>
-                    updateProject((d) => {
-                      if (d.audio.bgm) d.audio.bgm.vol = Number(e.target.value);
-                    }, false)
-                  }
-                  className="w-full accent-blue-600"
-                />
+          {bgm && bgmWin && (
+            <div className="space-y-2.5">
+              {/* Trim Start / Trim End / Timeline Delay */}
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Trim Start (s)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.max(0, bgmWin.outSec - 0.1)}
+                    step={0.1}
+                    value={bgmWin.inSec}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (!d.audio.bgm) return;
+                        const maxIn = Math.max(0, (d.audio.bgm.out ?? bgmWin.outSec) - 0.1);
+                        d.audio.bgm.in = Math.max(0, Math.min(maxIn, Number(e.target.value) || 0));
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-zinc-500">Trim End (s)</label>
+                    {totalDuration > 0.2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateProject((d) => {
+                            if (!d.audio.bgm) return;
+                            const maxD = bgmBuf ? bgmBuf.duration : 3600;
+                            const targetOut = bgmWin.inSec + Math.max(0.2, (totalDuration - bgmWin.offset) * bgmWin.speed);
+                            d.audio.bgm.out = Number(Math.min(maxD, targetOut).toFixed(2));
+                          })
+                        }
+                        className="text-[10px] font-medium text-amber-600 dark:text-amber-400 hover:underline whitespace-nowrap"
+                      >
+                        Fit video
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min={bgmWin.inSec + 0.1}
+                    max={bgmBuf ? Number(bgmBuf.duration.toFixed(2)) : 3600}
+                    step={0.1}
+                    value={bgmWin.outSec}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (!d.audio.bgm) return;
+                        const maxD = bgmBuf ? bgmBuf.duration : 3600;
+                        d.audio.bgm.out = Math.max((d.audio.bgm.in ?? 0) + 0.1, Math.min(maxD, Number(e.target.value) || maxD));
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-zinc-500">Delay (s)</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateProject((d) => {
+                          if (d.audio.bgm) d.audio.bgm.offset = Number(playhead.toFixed(2));
+                        })
+                      }
+                      className="text-[10px] font-medium text-amber-600 dark:text-amber-400 hover:underline whitespace-nowrap"
+                    >
+                      At playhead
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={600}
+                    step={0.1}
+                    value={bgmWin.offset}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.bgm) d.audio.bgm.offset = Math.max(0, Number(e.target.value) || 0);
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+                  />
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  updateProject((d) => {
-                    if (d.audio.bgm) d.audio.bgm.duck = d.audio.bgm.duck === false;
-                  })
-                }
-                data-help-title="Auto-Lower Music for Voice"
-                data-help-desc="Automatically softens the music whenever someone speaks so voices stay clear."
-                className={`min-h-[36px] px-3 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 ${
-                  bgm.duck !== false
-                    ? 'bg-blue-600/15 border-blue-500/40 text-blue-600 dark:text-blue-400'
-                    : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-500'
-                }`}
-              >
-                Soften for Voice: {bgm.duck !== false ? 'ON' : 'OFF'}
-              </button>
+              {/* Volume + Fade In + Fade Out */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                    Music {Math.round(bgmWin.vol * 100)}%
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={bgmWin.vol}
+                    onPointerDown={saveUndoCheckpoint}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.bgm) d.audio.bgm.vol = Number(e.target.value);
+                      }, false)
+                    }
+                    className="w-full accent-amber-500 mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                    Fade In {bgmWin.fadeIn.toFixed(2)}s
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={8}
+                    step={0.05}
+                    value={bgmWin.fadeIn}
+                    onPointerDown={saveUndoCheckpoint}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.bgm) d.audio.bgm.fadeIn = Number(e.target.value);
+                      }, false)
+                    }
+                    className="w-full accent-amber-500 mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                    Fade Out {bgmWin.fadeOut.toFixed(2)}s
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={8}
+                    step={0.05}
+                    value={bgmWin.fadeOut}
+                    onPointerDown={saveUndoCheckpoint}
+                    onChange={(e) =>
+                      updateProject((d) => {
+                        if (d.audio.bgm) d.audio.bgm.fadeOut = Number(e.target.value);
+                      }, false)
+                    }
+                    className="w-full accent-amber-500 mt-1"
+                  />
+                </div>
+              </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  updateProject((d) => {
-                    if (d.audio.bgm) d.audio.bgm.loop = d.audio.bgm.loop === false;
-                  })
-                }
-                data-help-title="Repeat Music"
-                data-help-desc="Loops the music track if your video is longer than the song."
-                className={`min-h-[36px] px-3 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 ${
-                  bgm.loop !== false
-                    ? 'bg-blue-600/15 border-blue-500/40 text-blue-600 dark:text-blue-400'
-                    : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-500'
-                }`}
-              >
-                Loop Music: {bgm.loop !== false ? 'ON' : 'OFF'}
-              </button>
+              {/* Music Speed + Ducking + Loop */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  {AUDIO_SPEEDS.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() =>
+                        updateProject((d) => {
+                          if (d.audio.bgm) d.audio.bgm.speed = sp;
+                        })
+                      }
+                      className={`h-8 px-2 rounded-lg text-[11px] font-mono-tabular border whitespace-nowrap transition-colors ${
+                        Math.abs(bgmWin.speed - sp) < 0.02
+                          ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                          : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProject((d) => {
+                        if (d.audio.bgm) d.audio.bgm.duck = d.audio.bgm.duck === false;
+                      })
+                    }
+                    data-help-title="Auto-Lower Music for Voice"
+                    data-help-desc="Automatically softens the music whenever someone speaks so voices stay clear."
+                    className={`min-h-[34px] px-2.5 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 ${
+                      bgm.duck !== false
+                        ? 'bg-blue-600/15 border-blue-500/40 text-blue-600 dark:text-blue-400'
+                        : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    Soften for Voice: {bgm.duck !== false ? 'ON' : 'OFF'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProject((d) => {
+                        if (d.audio.bgm) d.audio.bgm.loop = d.audio.bgm.loop === false;
+                      })
+                    }
+                    data-help-title="Repeat Music"
+                    data-help-desc="Loops the trimmed music selection if your video is longer than the song."
+                    className={`min-h-[34px] px-2.5 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 ${
+                      bgm.loop !== false
+                        ? 'bg-blue-600/15 border-blue-500/40 text-blue-600 dark:text-blue-400'
+                        : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    Loop: {bgm.loop !== false ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
+
+        {/* VIDEO CLIP EMBEDDED AUDIO OVERVIEW */}
+        {videoAudioTracks.length > 0 && (
+          <div className="space-y-2 pt-3.5 border-t border-zinc-200/80 dark:border-zinc-800/80">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                Video Clip Audio ({videoAudioTracks.length})
+              </h3>
+              <span className="text-[11px] text-zinc-500">Per-clip fades &amp; mute</span>
+            </div>
+            <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+              {videoAudioTracks.map(({ tr, idx }) => (
+                <div key={tr.id} className="py-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Film className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                        {String(idx + 1).padStart(2, '0')}. {tr.label || 'Video clip'}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 font-mono-tabular">
+                        {tr.audioMuted ? 'Muted' : `${Math.round((tr.vol ?? 1) * 100)}%`} · Fade {(tr.audioFadeIn ?? 0).toFixed(1)}s / {(tr.audioFadeOut ?? 0).toFixed(1)}s
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateProject((d) => {
+                          const target = d.tracks.find((x) => x.id === tr.id);
+                          if (target) target.audioMuted = !target.audioMuted;
+                        })
+                      }
+                      aria-label={tr.audioMuted ? `Unmute ${tr.label}` : `Mute ${tr.label}`}
+                      className={`h-8 w-8 rounded-lg border flex items-center justify-center ${
+                        tr.audioMuted
+                          ? 'bg-red-500/15 border-red-500/30 text-red-500'
+                          : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {tr.audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openClipInspector(tr.id, 'audio')}
+                      className="h-8 px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium whitespace-nowrap shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Overlays & Stickers Section */}
