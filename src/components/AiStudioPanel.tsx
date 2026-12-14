@@ -23,7 +23,15 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { FULL_SKILL, PRESET_SUGGESTED_MODELS, PROVIDER_PRESETS, normBaseUrl } from '../engine/aiBridge';
+import {
+  DEFAULT_AI_MODEL,
+  FULL_SKILL,
+  PRESET_SUGGESTED_MODELS,
+  PROVIDER_PRESETS,
+  TOKENHARBOR_BASE_URL,
+  isTokenHarborUrl,
+  normBaseUrl,
+} from '../engine/aiBridge';
 import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
 
@@ -521,8 +529,8 @@ export const AiStudioPanel: React.FC = () => {
                   setByok({
                     ...byok,
                     provider: 'openai',
-                    baseUrl: byok.baseUrl || 'https://api.openai.com/v1',
-                    model: byok.model || 'gpt-4o-mini',
+                    baseUrl: byok.baseUrl || TOKENHARBOR_BASE_URL,
+                    model: byok.model || DEFAULT_AI_MODEL,
                   })
                 }
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
@@ -556,8 +564,8 @@ export const AiStudioPanel: React.FC = () => {
                   setByok({
                     ...byok,
                     provider: 'openai',
-                    baseUrl: byok.baseUrl || 'https://api.openai.com/v1',
-                    model: byok.model || 'gpt-4o-mini',
+                    baseUrl: byok.baseUrl || TOKENHARBOR_BASE_URL,
+                    model: byok.model || DEFAULT_AI_MODEL,
                   })
                 }
                 className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
@@ -606,7 +614,7 @@ export const AiStudioPanel: React.FC = () => {
                   type="url"
                   value={byok.baseUrl}
                   onChange={(e) => setByok({ ...byok, provider: 'openai', baseUrl: e.target.value })}
-                  placeholder="https://api.openai.com/v1"
+                  placeholder={TOKENHARBOR_BASE_URL}
                   aria-label="OpenAI-compatible base URL"
                   className="w-full h-9 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 px-3 font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-blue-500/70"
                 />
@@ -647,6 +655,11 @@ export const AiStudioPanel: React.FC = () => {
                     {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
                 </div>
+                {isTokenHarborUrl(byok.baseUrl) && (
+                  <p className="text-[11px] leading-snug text-emerald-600 dark:text-emerald-400">
+                    Free models are included. Leave the key blank to use the shared free allowance, or paste your own Token Harbor key.
+                  </p>
+                )}
               </div>
 
               {/* Model Name + Fetch Models Button */}
@@ -660,7 +673,7 @@ export const AiStudioPanel: React.FC = () => {
                     type="text"
                     value={byok.model}
                     onChange={(e) => setByok({ ...byok, provider: 'openai', model: e.target.value })}
-                    placeholder="gpt-4o-mini"
+                    placeholder={DEFAULT_AI_MODEL}
                     className="flex-1 min-w-0 h-9 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 px-3 font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-blue-500/70"
                   />
                   <button
@@ -687,9 +700,8 @@ export const AiStudioPanel: React.FC = () => {
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                     {(
                       PRESET_SUGGESTED_MODELS[normBaseUrl(byok.baseUrl)] || [
+                        DEFAULT_AI_MODEL,
                         'gpt-4o-mini',
-                        'gpt-4.1-mini',
-                        'openai/gpt-4o-mini',
                         'deepseek-chat',
                         'llama-3.3-70b-versatile',
                       ]

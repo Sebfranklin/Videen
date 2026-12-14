@@ -27,7 +27,9 @@ import {
   Track,
 } from '../types/studio';
 import {
+  DEFAULT_AI_MODEL,
   DEFAULT_SKILLS,
+  TOKENHARBOR_BASE_URL,
   ProjectLayoutReport,
   analyzeProjectLayout,
   applyAiOps,
@@ -595,16 +597,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   aiRefsRef.current = aiRefs;
 
   const [byok, setByokState] = useState<ByokConfig>(() => {
+    const fallback: ByokConfig = {
+      provider: 'openai',
+      model: DEFAULT_AI_MODEL,
+      baseUrl: TOKENHARBOR_BASE_URL,
+      apiKey: '',
+    };
     try {
       const r = JSON.parse(localStorage.getItem(LS.K) || '{}');
+      const baseUrl = typeof r.baseUrl === 'string' && r.baseUrl.trim() ? r.baseUrl : TOKENHARBOR_BASE_URL;
+      const model = typeof r.model === 'string' && r.model.trim() ? r.model : DEFAULT_AI_MODEL;
+      // Migrate the old stock default (OpenAI + gpt-4o-mini + no key) to Token Harbor free.
+      const isOldStockDefault =
+        !r.apiKey &&
+        normBaseUrl(baseUrl) === 'https://api.openai.com/v1' &&
+        (!r.model || r.model === 'gpt-4o-mini');
+      if (isOldStockDefault) return fallback;
       return {
-        provider: r.provider === 'openai' ? 'openai' : 'gemini',
-        model: r.model || 'gpt-4o-mini',
-        baseUrl: r.baseUrl || 'https://api.openai.com/v1',
-        apiKey: r.apiKey || '',
+        provider: r.provider === 'gemini' ? 'gemini' : 'openai',
+        model,
+        baseUrl,
+        apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
       };
     } catch {
-      return { provider: 'gemini', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', apiKey: '' };
+      return fallback;
     }
   });
   const byokRef = useRef(byok);

@@ -92,7 +92,27 @@ export function buildSystemSkillPrompt(skills: SkillDoc[] = []): string {
   return `${FULL_SKILL}${customBlock}`;
 }
 
+export const TOKENHARBOR_BASE_URL = 'https://tokenharbor.ai/v1';
+export const TOKENHARBOR_FREE_MODELS = [
+  'deepseek-v4.1-flash:free',
+  'deepseek-v4-flash:free',
+  'mimo-v2.6-flash:free',
+  'mimo-v2.5:free',
+  'muse-ember-1.1:free',
+];
+export const DEFAULT_AI_MODEL = TOKENHARBOR_FREE_MODELS[0];
+export const isFreeModelId = (id: string): boolean =>
+  /:free$/i.test((id || '').trim()) || TOKENHARBOR_FREE_MODELS.includes((id || '').trim());
+export const isTokenHarborUrl = (baseUrl: string): boolean => {
+  try {
+    return new URL(normBaseUrl(baseUrl)).hostname.endsWith('tokenharbor.ai');
+  } catch {
+    return false;
+  }
+};
+
 export const PROVIDER_PRESETS: Array<[string, string]> = [
+  ['Token Harbor', TOKENHARBOR_BASE_URL],
   ['OpenAI', 'https://api.openai.com/v1'],
   ['Groq', 'https://api.groq.com/openai/v1'],
   ['OpenRouter', 'https://openrouter.ai/api/v1'],
@@ -104,6 +124,7 @@ export const PROVIDER_PRESETS: Array<[string, string]> = [
 ];
 
 export const PRESET_SUGGESTED_MODELS: Record<string, string[]> = {
+  [TOKENHARBOR_BASE_URL]: [...TOKENHARBOR_FREE_MODELS],
   'https://api.openai.com/v1': ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini'],
   'https://api.groq.com/openai/v1': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b'],
   'https://openrouter.ai/api/v1': ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat'],
@@ -807,11 +828,17 @@ export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise
   try {
     payload = await res.json();
   } catch {}
+  const freeOnly = (list: string[]): string[] => {
+    if (!isTokenHarborUrl(cleanBase)) return list;
+    const free = list.filter(isFreeModelId);
+    return free.length > 0 ? free : [...TOKENHARBOR_FREE_MODELS];
+  };
+
   if (!res.ok) {
     // Fallback to direct browser CORS request if server IP hit 402/403/5xx
     if (!isLocalEndpoint(cleanBase)) {
       const directModels = await tryDirectBrowserModels(cleanBase, apiKey);
-      if (directModels && directModels.length > 0) return directModels;
+      if (directModels && directModels.length > 0) return freeOnly(directModels);
     }
     const errText = payload?.error || `Failed to list models (${res.status})`;
     if (res.status === 402 && !errText.includes('402')) {
@@ -819,7 +846,7 @@ export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise
     }
     throw new Error(errText);
   }
-  return Array.isArray(payload?.models) ? payload!.models : [];
+  return freeOnly(Array.isArray(payload?.models) ? payload!.models : []);
 }
 
 export async function callServerAI(
