@@ -93,6 +93,28 @@ export function buildSystemSkillPrompt(skills: SkillDoc[] = []): string {
 }
 
 export const TOKENHARBOR_BASE_URL = 'https://tokenharbor.ai/v1';
+
+// Model slugs the account's key can actually call today. The `:free` routes are
+// listed by TokenHarbor but the account's free allowance is spent until
+// 2026-12-20, so the app ships the base slugs that answer now.
+export const AI_MODELS: Array<{ id: string; label: string; vision?: boolean }> = [
+  { id: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash 1017', vision: true },
+  { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', vision: true },
+  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash' },
+  { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash', vision: true },
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna', vision: true },
+  { id: 'gpt-6-luna-fast', label: 'GPT-6 Luna Fast', vision: true },
+  { id: 'qwen3.8-flash', label: 'Qwen 3.8 Flash' },
+  { id: 'mimo-v2.6-flash', label: 'MiMo v2.6 Flash', vision: true },
+  { id: 'mimo-v2.5', label: 'MiMo v2.5', vision: true },
+  { id: 'minimax-m3.1-flash', label: 'MiniMax M3.1 Flash', vision: true },
+  { id: 'claude-haiku-5.5', label: 'Claude Haiku 5.5', vision: true },
+  { id: 'muse-ember', label: 'Muse Ember', vision: true },
+];
+export const AI_MODEL_IDS: string[] = AI_MODELS.map((m) => m.id);
+export const aiModelSupportsVision = (id?: string | null): boolean =>
+  AI_MODELS.find((m) => m.id === id)?.vision !== false;
+
 export const TOKENHARBOR_FREE_MODELS = [
   'deepseek-v4.1-flash:free',
   'deepseek-v4-flash:free',
@@ -100,9 +122,8 @@ export const TOKENHARBOR_FREE_MODELS = [
   'mimo-v2.5:free',
   'muse-ember-1.1:free',
 ];
-export const DEFAULT_AI_MODEL = TOKENHARBOR_FREE_MODELS[0];
-export const isFreeModelId = (id: string): boolean =>
-  /:free$/i.test((id || '').trim()) || TOKENHARBOR_FREE_MODELS.includes((id || '').trim());
+export const DEFAULT_AI_MODEL = AI_MODEL_IDS[0];
+export const isFreeModelId = (id: string): boolean => /:free$/i.test((id || '').trim());
 export const isTokenHarborUrl = (baseUrl: string): boolean => {
   try {
     return new URL(normBaseUrl(baseUrl)).hostname.endsWith('tokenharbor.ai');
@@ -124,7 +145,7 @@ export const PROVIDER_PRESETS: Array<[string, string]> = [
 ];
 
 export const PRESET_SUGGESTED_MODELS: Record<string, string[]> = {
-  [TOKENHARBOR_BASE_URL]: [...TOKENHARBOR_FREE_MODELS],
+  [TOKENHARBOR_BASE_URL]: AI_MODEL_IDS,
   'https://api.openai.com/v1': ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini'],
   'https://api.groq.com/openai/v1': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b'],
   'https://openrouter.ai/api/v1': ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat'],
@@ -828,17 +849,11 @@ export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise
   try {
     payload = await res.json();
   } catch {}
-  const freeOnly = (list: string[]): string[] => {
-    if (!isTokenHarborUrl(cleanBase)) return list;
-    const free = list.filter(isFreeModelId);
-    return free.length > 0 ? free : [...TOKENHARBOR_FREE_MODELS];
-  };
-
   if (!res.ok) {
     // Fallback to direct browser CORS request if server IP hit 402/403/5xx
     if (!isLocalEndpoint(cleanBase)) {
       const directModels = await tryDirectBrowserModels(cleanBase, apiKey);
-      if (directModels && directModels.length > 0) return freeOnly(directModels);
+      if (directModels && directModels.length > 0) return directModels;
     }
     const errText = payload?.error || `Failed to list models (${res.status})`;
     if (res.status === 402 && !errText.includes('402')) {
@@ -846,7 +861,7 @@ export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise
     }
     throw new Error(errText);
   }
-  return freeOnly(Array.isArray(payload?.models) ? payload!.models : []);
+  return Array.isArray(payload?.models) ? payload!.models : [];
 }
 
 export async function callServerAI(

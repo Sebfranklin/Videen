@@ -7,18 +7,29 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
 
-// Token Harbor is the default provider. The server key lets every user call the
-// free routes without configuring anything; users may still bring their own key.
+// Token Harbor is the default provider. The server key lets every user call it
+// without configuring anything; users may still bring their own key.
+//
+// The `:free` routes are listed by the provider but are refused while the
+// account's free allowance is spent, so the defaults are the base slugs that
+// answer today. `TOKENHARBOR_MODEL` overrides the default without a code change.
 const TOKENHARBOR_BASE_URL = (process.env.TOKENHARBOR_BASE_URL || 'https://tokenharbor.ai/v1').replace(/\/+$/, '');
 const TOKENHARBOR_API_KEY = (process.env.TOKENHARBOR_API_KEY || process.env.TH_API_KEY || '').trim();
-const TOKENHARBOR_FREE_MODELS = [
-    'deepseek-v4.1-flash:free',
-    'deepseek-v4-flash:free',
-    'mimo-v2.6-flash:free',
-    'mimo-v2.5:free',
-    'muse-ember-1.1:free',
+const TOKENHARBOR_MODELS = [
+    'deepseek-v4.1-flash-1017',
+    'deepseek-v4.1-flash',
+    'deepseek-v4-flash',
+    'glm-5.3-flash',
+    'gpt-6-luna',
+    'gpt-6-luna-fast',
+    'qwen3.8-flash',
+    'mimo-v2.6-flash',
+    'mimo-v2.5',
+    'minimax-m3.1-flash',
+    'claude-haiku-5.5',
+    'muse-ember',
   ];
-const TOKENHARBOR_MODEL = (process.env.TOKENHARBOR_MODEL || TOKENHARBOR_FREE_MODELS[0]).trim();
+const TOKENHARBOR_MODEL = (process.env.TOKENHARBOR_MODEL || TOKENHARBOR_MODELS[0]).trim();
 
 async function startServer() {
   const app = express();
@@ -45,9 +56,6 @@ async function startServer() {
       return false;
     }
   };
-
-  const isFreeModelId = (id: string): boolean =>
-    /:free$/i.test(String(id || '').trim()) || TOKENHARBOR_FREE_MODELS.includes(String(id || '').trim());
 
   type ChatMessage = { role: string; content: unknown };
 
@@ -199,7 +207,7 @@ async function startServer() {
         if (publicRes.upstream.ok) {
           const publicModels = extractModelIds(publicRes.json);
           if (publicModels.length > 0) {
-            res.json({ models: isTokenHarborBase(cleanBase) ? publicModels.filter(isFreeModelId) : publicModels });
+            res.json({ models: publicModels });
             return;
           }
         }
@@ -216,10 +224,7 @@ async function startServer() {
       }
 
       let unique = extractModelIds(result.json);
-      if (isTokenHarborBase(cleanBase)) {
-        unique = unique.filter(isFreeModelId);
-        if (unique.length === 0) unique = [...TOKENHARBOR_FREE_MODELS];
-      }
+      if (isTokenHarborBase(cleanBase) && unique.length === 0) unique = [...TOKENHARBOR_MODELS];
       res.json({ models: unique });
     } catch (err: unknown) {
       const e = err as { name?: string; message?: string };
@@ -267,13 +272,6 @@ async function startServer() {
         const base = normalizeOpenAiBase(customProvider.baseUrl);
         const userKey = (customProvider.apiKey || '').trim();
         const key = userKey || (isTokenHarborBase(base) ? TOKENHARBOR_API_KEY : '');
-        if (isTokenHarborBase(base) && !userKey && !isFreeModelId(customProvider.model)) {
-          res.status(400).json({
-            error:
-              'The shared Token Harbor key only allows free models (ids ending in ":free"). Add your own API key in AI Studio → Provider, or pick a free model.',
-          });
-          return;
-        }
         provider = { base, key, model: customProvider.model.trim(), isServerDefault: false };
       } else if (TOKENHARBOR_API_KEY) {
         provider = {
