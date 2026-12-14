@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUp,
+  ChevronDown,
   ClipboardPaste,
   Code,
   Copy,
@@ -15,7 +16,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { FULL_SKILL } from '../engine/aiBridge';
+import { FULL_SKILL, AI_MODELS } from '../engine/aiBridge';
 import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
 
@@ -33,6 +34,9 @@ export const AiStudioPanel: React.FC = () => {
     aiBusy,
     activeModal,
     sendAiPrompt,
+    attachFilesToChat,
+    byok,
+    setByok,
     clearChat,
     jumpToClipEdit,
     copyBriefText,
@@ -52,10 +56,14 @@ export const AiStudioPanel: React.FC = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFxDrawer, setShowFxDrawer] = useState(false);
   const [chatFullScreen, setChatFullScreen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [attachBusy, setAttachBusy] = useState(false);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const modelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const el = feedRef.current;
@@ -73,6 +81,17 @@ export const AiStudioPanel: React.FC = () => {
     window.addEventListener('pointerdown', onDown);
     return () => window.removeEventListener('pointerdown', onDown);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!modelOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (modelRef.current && !modelRef.current.contains(e.target as Node)) {
+        setModelOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [modelOpen]);
 
   useEffect(() => {
     if (!chatFullScreen) return;
@@ -95,6 +114,17 @@ export const AiStudioPanel: React.FC = () => {
   const handleFollowUp = (prefill: string) => {
     setInput(prefill);
     requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const handleAttach = async (files: File[]) => {
+    if (!files.length) return;
+    setAttachBusy(true);
+    try {
+      await attachFilesToChat(files, input.trim() || undefined);
+      setInput('');
+    } finally {
+      setAttachBusy(false);
+    }
   };
 
   const fxKeys = Object.keys(fxVault);
@@ -439,8 +469,36 @@ export const AiStudioPanel: React.FC = () => {
           </div>
 
           {/* Sleek Borderless-feel Composer */}
-          <div className="pt-2 shrink-0">
+          <div className="pt-2 shrink-0 space-y-2">
+            {attachBusy && (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 px-1">
+                Adding to the project and telling the AI…
+              </p>
+            )}
             <div className="flex items-end gap-2 rounded-2xl bg-zinc-100 dark:bg-zinc-900 px-3 py-1.5 focus-within:ring-2 focus-within:ring-blue-600/40 transition-shadow">
+              <button
+                type="button"
+                disabled={aiBusy || attachBusy}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach image, audio, or video"
+                data-help-title="Attach an asset"
+                data-help-desc="Adds your image, audio, or video to the project and tells the AI about it, so it can use it as a clip, sound effect, or background music."
+                className="w-8 h-8 mb-0.5 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-30 flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,audio/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = '';
+                  if (files.length) void handleAttach(files);
+                }}
+              />
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -466,6 +524,59 @@ export const AiStudioPanel: React.FC = () => {
               >
                 <ArrowUp className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Model selector row */}
+            <div className="flex items-center gap-2 px-1">
+              <div className="relative" ref={modelRef}>
+                <button
+                  type="button"
+                  disabled={aiBusy}
+                  onClick={() => setModelOpen((o) => !o)}
+                  aria-haspopup="listbox"
+                  aria-expanded={modelOpen}
+                  aria-label="Choose the AI model"
+                  data-help-title="Choose the model"
+                  data-help-desc="Pick which TokenHarbor model edits your video. The choice is saved for next time."
+                  className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white disabled:opacity-40 transition-colors"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <span className="truncate max-w-[150px]">
+                    {AI_MODELS.find((m) => m.id === byok.model)?.label || byok.model}
+                  </span>
+                  <ChevronDown className="w-3 h-3 shrink-0" />
+                </button>
+                {modelOpen && (
+                  <div
+                    role="listbox"
+                    className="absolute bottom-full mb-1.5 left-0 w-60 max-h-64 overflow-y-auto studio-scroll py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-40 text-xs"
+                  >
+                    {AI_MODELS.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="option"
+                        aria-selected={m.id === byok.model}
+                        onClick={() => {
+                          setByok({ ...byok, model: m.id });
+                          setModelOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800/80 ${
+                          m.id === byok.model
+                            ? 'text-blue-600 dark:text-blue-400 font-medium'
+                            : 'text-zinc-700 dark:text-zinc-200'
+                        }`}
+                      >
+                        <span className="truncate">{m.label}</span>
+                        {m.id === byok.model && <span className="text-[10px] shrink-0">✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <span className="text-[10px] text-zinc-400 truncate">
+                Assets: images → clips, audio → voice/music
+              </span>
             </div>
           </div>
         </>

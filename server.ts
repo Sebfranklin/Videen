@@ -1,11 +1,27 @@
 import dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
+
+// Keep in sync with AI_MODELS in src/engine/aiBridge.ts (TokenHarbor model slugs).
+const AI_MODEL_IDS = [
+  'deepseek-v4.1-flash-1017',
+  'deepseek-v4.1-flash',
+  'deepseek-v4-flash',
+  'glm-5.3-flash',
+  'gpt-6-luna',
+  'gpt-6-luna-fast',
+  'qwen3.8-flash',
+  'mimo-v2.6-flash',
+  'mimo-v2.5',
+  'minimax-m3.1-flash',
+  'claude-haiku-5.5',
+  'muse-ember',
+];
+const DEFAULT_AI_MODEL = 'deepseek-v4.1-flash-1017';
 
 async function startServer() {
   const app = express();
@@ -13,9 +29,10 @@ async function startServer() {
 
   app.post('/api/ai', async (req, res) => {
     try {
-      const { prompt, imageDataUrl } = (req.body || {}) as {
+      const { prompt, imageDataUrl, model } = (req.body || {}) as {
         prompt?: string;
         imageDataUrl?: string | null;
+        model?: string | null;
       };
 
       if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
@@ -23,46 +40,50 @@ async function startServer() {
         return;
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = process.env.TOKENHARBOR_API_KEY;
       if (!apiKey) {
         res.status(503).json({
-          error: 'Server Gemini key is not configured. Configure GEMINI_API_KEY or use Clipboard Bridge.',
+          error: 'Server TokenHarbor key is not configured. Set TOKENHARBOR_API_KEY or use Clipboard Bridge.',
         });
         return;
       }
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+      const requested = typeof model === 'string' ? model.trim() : '';
+      const chosenModel = AI_MODEL_IDS.includes(requested) ? requested : DEFAULT_AI_MODEL;
 
-      const b64 =
-        typeof imageDataUrl === 'string' && imageDataUrl.includes(',')
-          ? imageDataUrl.split(',')[1]
-          : null;
-
-      const contents = b64
-        ? {
-            parts: [
-              { inlineData: { mimeType: 'image/jpeg', data: b64 } },
-              { text: prompt },
-            ],
-          }
+      const image = typeof imageDataUrl === 'string' ? imageDataUrl : null;
+      const userContent = image && image.includes(',')
+        ? [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: image } },
+          ]
         : prompt;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      const response = await fetch('https://tokenharbor.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
         },
+        body: JSON.stringify({
+          model: chosenModel,
+          messages: [{ role: 'user', content: userContent }],
+          max_tokens: 8192,
+        }),
       });
 
-      res.json({ text: response.text ?? '' });
+      const data = (await response.json().catch(() => null)) as
+        | { choices?: { message?: { content?: string } }[]; error?: { message?: string } }
+        | null;
+
+      if (!response.ok) {
+        res.status(response.status).json({
+          error: data?.error?.message || `AI request failed (${response.status})`,
+        });
+        return;
+      }
+
+      res.json({ text: data?.choices?.[0]?.message?.content || '' });
     } catch (err: unknown) {
       const e = err as { status?: number; message?: string };
       const status = typeof e?.status === 'number' && e.status >= 400 ? e.status : 500;

@@ -172,7 +172,7 @@ export interface TimelineSpan {
 }
 
 export interface ByokConfig {
-  provider: 'gemini' | 'openai' | 'anthropic';
+  provider: 'tokenharbor' | 'openai' | 'anthropic';
   model: string;
   baseUrl: string;
   apiKey: string;

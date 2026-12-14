@@ -428,11 +428,37 @@ export const normBaseUrl = (u: string): string => {
   return clean.replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
 };
 
-export async function callServerAI(prompt: string, imgDataUrl: string | null = null): Promise<string> {
+export const AI_MODELS: Array<{ id: string; label: string; vision?: boolean }> = [
+  { id: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash 1017', vision: true },
+  { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', vision: true },
+  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash' },
+  { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash', vision: true },
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna', vision: true },
+  { id: 'gpt-6-luna-fast', label: 'GPT-6 Luna Fast', vision: true },
+  { id: 'qwen3.8-flash', label: 'Qwen 3.8 Flash' },
+  { id: 'mimo-v2.6-flash', label: 'MiMo v2.6 Flash', vision: true },
+  { id: 'mimo-v2.5', label: 'MiMo v2.5', vision: true },
+  { id: 'minimax-m3.1-flash', label: 'MiniMax M3.1 Flash', vision: true },
+  { id: 'claude-haiku-5.5', label: 'Claude Haiku 5.5', vision: true },
+  { id: 'muse-ember', label: 'Muse Ember', vision: true },
+];
+
+export const AI_MODEL_IDS: string[] = AI_MODELS.map((m) => m.id);
+
+export const aiModelSupportsVision = (id?: string | null): boolean =>
+  AI_MODELS.find((m) => m.id === id)?.vision !== false;
+
+export const DEFAULT_AI_MODEL = 'deepseek-v4.1-flash-1017';
+
+export async function callServerAI(
+  prompt: string,
+  imgDataUrl: string | null = null,
+  model?: string
+): Promise<string> {
   const res = await fetch('/api/ai', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, imageDataUrl: imgDataUrl }),
+    body: JSON.stringify({ prompt, imageDataUrl: imgDataUrl, model: model || null }),
   });
   let payload: { text?: string; error?: string } | null = null;
   try {

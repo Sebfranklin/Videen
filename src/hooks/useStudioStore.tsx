@@ -24,6 +24,9 @@ import {
   applyAiOps,
   buildCompactBrief,
   callServerAI,
+  AI_MODEL_IDS,
+  DEFAULT_AI_MODEL,
+  aiModelSupportsVision,
   formatTC,
   sanitizeProject,
   scanAssetSceneNote,
@@ -172,7 +175,8 @@ interface StudioContextValue {
   runVisionDescribe: () => Promise<void>;
 
   setByok: (next: ByokConfig) => void;
-  sendAiPrompt: (text: string) => Promise<void>;
+  sendAiPrompt: (text: string, imageDataUrl?: string | null) => Promise<void>;
+  attachFilesToChat: (files: FileList | File[], note?: string) => Promise<void>;
   applyAiJsonText: (raw: string) => boolean;
   jumpToClipEdit: (focusSpan: FocusSpan) => void;
   clearChat: () => void;
@@ -331,13 +335,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const r = JSON.parse(localStorage.getItem(LS.K) || '{}');
       return {
-        provider: r.provider || 'gemini',
-        model: r.model || 'gemini-2.5-flash',
-        baseUrl: r.baseUrl || 'https://api.openai.com/v1',
+        provider: r.provider || 'openai',
+        model: AI_MODEL_IDS.includes(r.model) ? r.model : DEFAULT_AI_MODEL,
+        baseUrl: r.baseUrl || 'https://tokenharbor.ai/v1',
         apiKey: r.apiKey || '',
       };
     } catch {
-      return { provider: 'gemini', model: 'gemini-2.5-flash', baseUrl: 'https://api.openai.com/v1', apiKey: '' };
+      return { provider: 'openai', model: DEFAULT_AI_MODEL, baseUrl: 'https://tokenharbor.ai/v1', apiKey: '' };
     }
   });
 
@@ -393,6 +397,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   projectRef.current = project;
   const fxVaultRef = useRef(fxVault);
   fxVaultRef.current = fxVault;
+  const byokRef = useRef(byok);
+  byokRef.current = byok;
 
   // Initialize hidden video elements for preview pooling & exact export seeking
   useEffect(() => {
@@ -1487,7 +1493,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const sendAiPrompt = useCallback(
-    async (text: string) => {
+    async (text: string, imageDataUrl: string | null = null) => {
       const clean = text.trim();
       if (!clean || aiBusy) return;
       const reqId = 'me_' + Date.now();
@@ -1495,14 +1501,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       persistChat((prev) => [
         ...prev,
         { id: reqId, kind: 'me', text: clean },
-        { id: workId, kind: 'res', text: "Okay, I'll work on this…", status: 'working', renderPct: 0 },
+        { id: workId, kind: 'res', text: '', status: 'working', renderPct: 0 },
       ]);
 
       setAiBusy(true);
       try {
         const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, true);
         const prompt = `${brief}\n\n## Request\n${clean}`;
-        const raw = await callServerAI(prompt);
+        const raw = await callServerAI(prompt, imageDataUrl, byokRef.current.model);
         applyAiJsonText(raw, workId);
       } catch (e: unknown) {
         const msg = (e as Error)?.message || 'AI service unavailable offline.';
@@ -1524,6 +1530,56 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [aiBusy, applyAiJsonText, persistChat]
+  );
+
+  const attachFilesToChat = useCallback(
+    async (files: FileList | File[], note?: string) => {
+      const list = Array.from(files || []);
+      if (!list.length || aiBusy) return;
+
+      const images = list.filter((f) =>
+        (f.type || '').startsWith('image/') ||
+        ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(
+          (f.name.split('.').pop() || '').toLowerCase()
+        )
+      );
+
+      const describe = (f: File) => {
+        const t = f.type || '';
+        const kind = t.startsWith('audio/')
+          ? 'audio'
+          : t.startsWith('video/')
+          ? 'video'
+          : 'image';
+        return `${f.name} (${kind})`;
+      };
+
+      const ask = (note && note.trim()) || `Add ${list.map(describe).join(', ')} to the project.`;
+
+      let imageDataUrl: string | null = null;
+      if (images.length && aiModelSupportsVision(byokRef.current.model)) {
+        try {
+          const b = await createImageBitmap(images[0]);
+          const maxW = 768;
+          const scale = Math.min(1, maxW / Math.max(1, b.width));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(b.width * scale));
+          c.height = Math.max(1, Math.round(b.height * scale));
+          const cx = c.getContext('2d');
+          if (cx) {
+            cx.drawImage(b, 0, 0, c.width, c.height);
+            imageDataUrl = c.toDataURL('image/jpeg', 0.7);
+          }
+          b.close();
+        } catch {
+          imageDataUrl = null;
+        }
+      }
+
+      await handleUploadedFiles(list);
+      await sendAiPrompt(ask, imageDataUrl);
+    },
+    [aiBusy, handleUploadedFiles, sendAiPrompt]
   );
 
   const clearChat = useCallback(() => {
@@ -1829,6 +1885,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     runVisionDescribe,
     setByok,
     sendAiPrompt,
+    attachFilesToChat,
     applyAiJsonText,
     jumpToClipEdit,
     clearChat,
