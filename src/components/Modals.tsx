@@ -749,7 +749,7 @@ export const Modals: React.FC = () => {
                   onClick={async () => {
                     if (navigator.canShare?.({ files: [exportResult.file] })) {
                       try {
-                        await navigator.share({ files: [exportResult.file], title: project.meta.title || 'RoyalCut' });
+                        await navigator.share({ files: [exportResult.file], title: project.meta.title || 'Videen' });
                         return;
                       } catch {}
                     }
@@ -988,7 +988,7 @@ export const Modals: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     updateProject((d) => {
-                      d.meta.title = renameVal.trim() || 'RoyalCut Studio';
+                      d.meta.title = renameVal.trim() || 'Videen';
                     });
                     close();
                   }
@@ -999,7 +999,7 @@ export const Modals: React.FC = () => {
                 type="button"
                 onClick={() => {
                   updateProject((d) => {
-                    d.meta.title = renameVal.trim() || 'RoyalCut Studio';
+                    d.meta.title = renameVal.trim() || 'Videen';
                   });
                   close();
                 }}
@@ -1028,7 +1028,7 @@ export const Modals: React.FC = () => {
                 2. Scroll down and tap <strong>Add to Home Screen</strong>.
               </p>
               <p className="text-xs text-zinc-500">
-                RoyalCut Studio launches full-screen and works completely offline once cached.
+                Videen launches full-screen and works completely offline once cached.
               </p>
               <button
                 type="button"

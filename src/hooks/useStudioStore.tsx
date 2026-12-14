@@ -1689,7 +1689,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const next: ProjectSnapshot[] = [
         {
           t: Date.now(),
-          title: projectRef.current.meta.title || 'RoyalCut',
+          title: projectRef.current.meta.title || 'Videen',
           clips: projectRef.current.tracks.length,
           j,
         },

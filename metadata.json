@@ -1,5 +1,5 @@
 {
-  "name": "RoyalCut Studio",
+  "name": "Videen",
   "description": "Mobile-first offline PWA video and content studio with Canvas2D rendering, WebCodecs MP4 export, and JSON-driven AI co-editing.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

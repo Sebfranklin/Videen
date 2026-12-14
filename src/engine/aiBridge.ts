@@ -17,7 +17,7 @@ import type {
 import { ANIM_PRESETS, RATIOS, computeTimeline, emptyProject } from './renderer';
 import { checkUnsafeFxCode, disabledCustomFx } from './sandboxFx';
 
-export const FULL_SKILL = `# RoyalCut AI Skill
+export const FULL_SKILL = `# Videen AI Skill
 You edit a mobile video project by returning JSON. You cannot see the video directly, only the scanned spatial layout, white-space map, and project data. Never claim you watched or viewed it.
 
 ## Strict Spatial & Responsive Rules

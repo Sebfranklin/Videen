@@ -281,7 +281,7 @@ export const TopBar: React.FC = () => {
                     setMenuOpen(false);
                     if (isInstallable) {
                       const ok = await install();
-                      if (ok) notify('Installed RoyalCut Studio');
+                      if (ok) notify('Installed Videen');
                     } else {
                       setActiveModal('iosInstall');
                     }

@@ -74,7 +74,7 @@ async function startServer() {
       const attemptFetch = async (targetBase: string, includeAuth: boolean) => {
         const headers: Record<string, string> = {
           Accept: 'application/json',
-          'User-Agent': 'RoyalCut-Studio/1.0',
+          'User-Agent': 'Videen-Studio/1.0',
         };
         if (includeAuth && trimmedKey) {
           headers.Authorization = `Bearer ${trimmedKey}`;
@@ -156,7 +156,7 @@ async function startServer() {
         const cleanBase = normalizeOpenAiBase(customProvider.baseUrl);
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
-          'User-Agent': 'RoyalCut-Studio/1.0',
+          'User-Agent': 'Videen-Studio/1.0',
         };
         if (customProvider.apiKey && customProvider.apiKey.trim()) {
           headers.Authorization = `Bearer ${customProvider.apiKey.trim()}`;
@@ -334,7 +334,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`RoyalCut Studio listening on http://0.0.0.0:${PORT}`);
+    console.log(`Videen listening on http://0.0.0.0:${PORT}`);
   });
 }
 
