@@ -913,7 +913,14 @@ function drawCaptions(
   pausedPreview = false
 ): void {
   const st = project.captions.style;
-  const act = (project.captions.items || []).find((c) => t >= c.start && t <= c.end);
+  const items = project.captions.items || [];
+  let act = items.find((c) => t >= c.start && t <= c.end);
+  if (!act && items.length && !pausedPreview) {
+    // Playback parity: a frame landing in the gap between two captions must
+    // hold the previous caption instead of blanking for a frame.
+    const prev = [...items].reverse().find((c) => c.end < t && t - c.end < 0.35);
+    if (prev) act = prev;
+  }
   if (!act?.text) return;
   const { s, heightScale, marginY } = getResponsiveMetrics(w, h);
   const rawEl = Math.max(0, t - act.start);

@@ -53,6 +53,9 @@ export const AiStudioPanel: React.FC = () => {
     reviewBeforeApply,
     selectedTrackId,
     chatLog,
+    chatThreads,
+    activeThreadId,
+    aiStreamingText,
     aiBusy,
     activeModal,
     aiSubTab,
@@ -84,6 +87,10 @@ export const AiStudioPanel: React.FC = () => {
     dismissAiProposal,
     renderEntryVideo,
     clearChat,
+    newChat,
+    selectThread,
+    deleteThread,
+    stopAiRequest,
     jumpToClipEdit,
     copyBriefText,
     copyRawText,
@@ -314,6 +321,20 @@ export const AiStudioPanel: React.FC = () => {
               </button>
             </>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              newChat();
+              setShowFxDrawer(false);
+              setAiSubTab('chat');
+            }}
+            title="New chat"
+            aria-label="Start a new chat"
+            className="min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">New Chat</span>
+          </button>
           <button
             type="button"
             data-guide-bypass={chatFullScreen ? 'true' : undefined}
@@ -1083,6 +1104,41 @@ export const AiStudioPanel: React.FC = () => {
             </div>
           )}
 
+          {chatThreads.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-2 shrink-0" aria-label="Chat sessions">
+              {chatThreads.map((t) => {
+                const active = t.id === activeThreadId;
+                return (
+                  <span
+                    key={t.id}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold'
+                        : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectThread(t.id)}
+                      className="max-w-[160px] truncate"
+                      title={t.title}
+                    >
+                      {t.title || 'Chat'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteThread(t.id)}
+                      aria-label={`Delete chat ${t.title}`}
+                      className="text-zinc-400 hover:text-red-500 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
           {/* Open Conversational Feed — Zero Nested Div Boxes */}
           <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-5">
             {chatLog.length === 0 ? (
@@ -1389,6 +1445,11 @@ export const AiStudioPanel: React.FC = () => {
 
           {/* Sleek Borderless-feel Composer */}
           <div className="pt-1 pb-2 shrink-0 space-y-1.5">
+            {aiBusy && aiStreamingText && (
+              <pre className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 max-h-28 overflow-y-auto studio-scroll whitespace-pre-wrap break-words">
+                {aiStreamingText.slice(-1200)}
+              </pre>
+            )}
             {attachBusy && (
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 px-1">
                 Adding to the project and telling the AI…
@@ -1450,15 +1511,26 @@ export const AiStudioPanel: React.FC = () => {
                 }
                 className="flex-1 min-h-[36px] max-h-28 py-1.5 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 resize-none focus:outline-none"
               />
-              <button
-                type="button"
-                disabled={aiBusy || !input.trim()}
-                onClick={handleSend}
-                aria-label="Send edit request"
-                className="w-8 h-8 mb-0.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-30 text-white flex items-center justify-center shrink-0 transition-opacity"
-              >
-                <ArrowUp className="w-4 h-4" />
-              </button>
+              {aiBusy ? (
+                <button
+                  type="button"
+                  onClick={stopAiRequest}
+                  aria-label="Stop AI request"
+                  className="h-8 px-3 mb-0.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!input.trim()}
+                  onClick={handleSend}
+                  aria-label="Send edit request"
+                  className="w-8 h-8 mb-0.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-30 text-white flex items-center justify-center shrink-0 transition-opacity"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             {/* Model picker + Review First Mode Toggle */}
