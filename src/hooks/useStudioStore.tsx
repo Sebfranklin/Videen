@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   AiChatEntry,
+  AiChatThread,
   AiReference,
   AppScreen,
   AspectRatio,
@@ -43,6 +44,8 @@ import {
   buildSamplePreviewProject,
   buildSystemSkillPrompt,
   callServerAI,
+  callServerAIMessages,
+  type AiChatMessage,
   fetchProviderModels,
   formatTC,
   normBaseUrl,
@@ -87,6 +90,8 @@ const LS = {
   K: 'royalcut_byok_v2',
   B: 'royalcut_blocks_v2',
   C: 'royalcut_chat_v3',
+  THREADS: 'royalcut_chat_threads_v1',
+  ACTIVE_THREAD: 'royalcut_active_thread_v1',
   S: 'royalcut_snaps_v1',
   T: 'royalcut_theme_v1',
   L: 'royalcut_loop_v1',
@@ -184,6 +189,9 @@ interface StudioContextValue {
   modelsLoading: boolean;
   modelsError: string | null;
   chatLog: AiChatEntry[];
+  chatThreads: AiChatThread[];
+  activeThreadId: string | null;
+  aiStreamingText: string;
   aiBusy: boolean;
   skills: SkillDoc[];
   aiRefs: AiReference[];
@@ -303,6 +311,10 @@ interface StudioContextValue {
   renderEntryVideo: (entryId: string) => Promise<void>;
   jumpToClipEdit: (focusSpan: FocusSpan) => void;
   clearChat: () => void;
+  newChat: () => string;
+  selectThread: (threadId: string) => void;
+  deleteThread: (threadId: string) => void;
+  stopAiRequest: () => void;
   saveCustomFx: (id: string, params: Record<string, number>, code: string) => void;
   deleteCustomFx: (id: string) => void;
   saveCustomAnim: (id: string, def: CustomAnimDef) => void;
@@ -727,14 +739,53 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
 
+  const [chatThreads, setChatThreads] = useState<AiChatThread[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS.THREADS) || '[]');
+      if (Array.isArray(raw) && raw.length) return raw;
+    } catch {}
+    try {
+      const legacy: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
+      if (Array.isArray(legacy) && legacy.length) {
+        const now = Date.now();
+        return [
+          {
+            id: 'thread_legacy',
+            title: (legacy.find((m) => m.kind === 'me')?.text || 'Earlier chat').slice(0, 48),
+            createdAt: now,
+            updatedAt: now,
+            entryCount: legacy.length,
+          },
+        ];
+      }
+    } catch {}
+    return [];
+  });
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem(LS.ACTIVE_THREAD);
+      if (saved) return saved;
+    } catch {}
+    return null;
+  });
+  const activeThreadIdRef = useRef<string | null>(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
   const [chatLog, setChatLog] = useState<AiChatEntry[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(LS.C) || '[]');
+      const raw: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
+      const tid = activeThreadIdRef.current;
+      if (!tid) return Array.isArray(raw) ? raw : [];
+      const forThread = raw.filter((m) => !m.threadId || m.threadId === tid);
+      return forThread.length ? forThread : raw;
     } catch {
       return [];
     }
   });
+  const chatLogRef = useRef(chatLog);
+  chatLogRef.current = chatLog;
+  const [aiStreamingText, setAiStreamingText] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   const [savedBlocks, setSavedBlocks] = useState<SavedBlock[]>(() => {
     try {
@@ -1056,6 +1107,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const t = tOverride ?? playheadRef.current;
       if (previewBusyRef.current) {
         pendingRenderRef.current = t;
+        // Playback parity: never let a busy frame silently swallow the
+        // overlays/captions update. The in-flight frame finishes with the
+        // time it started at; force one settled redraw at the latest time
+        // once it lands, so live playback matches pause/export.
+        if (playingRef.current) {
+          queueMicrotask(() => {
+            if (!previewBusyRef.current) renderFrameNowRef.current(playheadRef.current);
+          });
+        }
         return;
       }
       const proj = projectRef.current;
@@ -2529,11 +2589,39 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const persistChat = useCallback((updater: (prev: AiChatEntry[]) => AiChatEntry[]) => {
     setChatLog((prev) => {
-      const next = updater(prev).slice(-24);
+      const tid = activeThreadIdRef.current;
+      const stamped = prev.map((m) => (tid && !m.threadId ? { ...m, threadId: tid } : m));
+      const next = updater(stamped).slice(-200);
       try {
         const serializable = next.map(({ videoUrl: _v, ...rest }) => rest);
         localStorage.setItem(LS.C, JSON.stringify(serializable));
       } catch {}
+      const firstMe = next.find((m) => m.kind === 'me');
+      if (tid && firstMe) {
+        setChatThreads((threads) => {
+          const exists = threads.some((t) => t.id === tid);
+          const updated = exists
+            ? threads.map((t) =>
+                t.id === tid
+                  ? { ...t, updatedAt: Date.now(), entryCount: next.length }
+                  : t
+              )
+            : [
+                {
+                  id: tid,
+                  title: firstMe.text.slice(0, 48),
+                  createdAt: Date.now(),
+                  updatedAt: Date.now(),
+                  entryCount: next.length,
+                },
+                ...threads,
+              ];
+          try {
+            localStorage.setItem(LS.THREADS, JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+      }
       return next;
     });
   }, []);
@@ -2993,6 +3081,65 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [chatLog, renderEntryClip]
   );
 
+  const newChat = useCallback((): string => {
+    const id = 'thread_' + Date.now().toString(36);
+    setActiveThreadId(id);
+    activeThreadIdRef.current = id;
+    try {
+      localStorage.setItem(LS.ACTIVE_THREAD, id);
+    } catch {}
+    setChatLog([]);
+    setChatThreads((prev) => [{ id, title: 'New chat', createdAt: Date.now(), updatedAt: Date.now(), entryCount: 0 }, ...prev]);
+    return id;
+  }, []);
+
+  const selectThread = useCallback((threadId: string) => {
+    setActiveThreadId(threadId);
+    activeThreadIdRef.current = threadId;
+    try {
+      localStorage.setItem(LS.ACTIVE_THREAD, threadId);
+      const all: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
+      const filtered = all.filter((m) => !m.threadId || m.threadId === threadId);
+      setChatLog(filtered.slice(-200));
+    } catch {
+      setChatLog([]);
+    }
+  }, []);
+
+  const deleteThread = useCallback(
+    (threadId: string) => {
+      setChatThreads((prev) => {
+        const next = prev.filter((t) => t.id !== threadId);
+        try {
+          localStorage.setItem(LS.THREADS, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      try {
+        const all: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
+        const kept = all.filter((m) => m.threadId !== threadId);
+        localStorage.setItem(LS.C, JSON.stringify(kept.map(({ videoUrl: _v, ...r }) => r)));
+      } catch {}
+      if (activeThreadIdRef.current === threadId) {
+        setChatLog([]);
+        setActiveThreadId(null);
+        activeThreadIdRef.current = null;
+        try {
+          localStorage.removeItem(LS.ACTIVE_THREAD);
+        } catch {}
+      }
+      notify('Chat deleted');
+    },
+    [notify]
+  );
+
+  const stopAiRequest = useCallback(() => {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setAiBusy(false);
+    setAiStreamingText('');
+  }, []);
+
   const sendAiPrompt = useCallback(
     async (
       text: string,
@@ -3005,25 +3152,37 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const reqId = 'me_' + Date.now();
       const workId = replaceId || 'res_' + (Date.now() + 1);
       const pinned = opts?.refs !== undefined ? opts.refs : aiRefsRef.current;
+      let tid = activeThreadIdRef.current;
+      if (!tid) {
+        tid = 'thread_' + Date.now().toString(36);
+        activeThreadIdRef.current = tid;
+        setActiveThreadId(tid);
+        try {
+          localStorage.setItem(LS.ACTIVE_THREAD, tid);
+        } catch {}
+      }
 
       if (replaceId) {
         persistChat((prev) =>
           prev.map((m) =>
             m.id === replaceId
-              ? { id: workId, kind: 'res', text: '', status: 'working', renderPct: 0 }
+              ? { id: workId, threadId: tid, kind: 'res', text: '', status: 'working', renderPct: 0 }
               : m
           )
         );
       } else {
         persistChat((prev) => [
           ...prev,
-          { id: reqId, kind: 'me', text: clean, refs: pinned.length ? pinned : undefined },
-          { id: workId, kind: 'res', text: '', status: 'working', renderPct: 0 },
+          { id: reqId, threadId: tid, kind: 'me', text: clean, refs: pinned.length ? pinned : undefined },
+          { id: workId, threadId: tid, kind: 'res', text: '', status: 'working', renderPct: 0 },
         ]);
         if (opts?.refs === undefined && pinned.length) setAiRefs([]);
       }
 
       setAiBusy(true);
+      setAiStreamingText('');
+      const ctrl = new AbortController();
+      aiAbortRef.current = ctrl;
       try {
         const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, {
           includeSkill: false,
@@ -3041,12 +3200,36 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const modeHint = reviewBeforeApplyRef.current
           ? '\n\n## Review Mode Active\nReturn `"mode": "proposal"` with `"tweakables"` so the user can review and adjust the live sample before applying.'
           : '';
-        const prompt = `${brief}${refNote}${modeHint}\n\n## Request\n${clean}`;
-        const raw = await callServerAI(prompt, imageDataUrl, sysPrompt, byokRef.current);
+
+        const historySource = replaceId
+          ? chatLogRef.current.filter((m) => m.id !== replaceId)
+          : chatLogRef.current;
+        const historyMsgs: AiChatMessage[] = historySource
+          .filter((m) => m.kind === 'me' || (m.kind === 'ai' && !m.err) || (m.kind === 'res' && m.status === 'done'))
+          .slice(-12)
+          .map((m) => ({
+            role: m.kind === 'me' ? ('user' as const) : ('assistant' as const),
+            content: m.text.slice(0, 2000),
+          }));
+
+        const messages: AiChatMessage[] = [
+          { role: 'system', content: sysPrompt },
+          { role: 'user', content: brief },
+          ...historyMsgs,
+          { role: 'user', content: `${refNote}${modeHint}\n\n## Request\n${clean}`.trim() },
+        ];
+
+        const raw = await callServerAIMessages(messages, imageDataUrl, byokRef.current, {
+          signal: ctrl.signal,
+          stream: true,
+          onDelta: (acc) => setAiStreamingText(acc),
+        });
+        setAiStreamingText('');
         applyAiJsonText(raw, workId);
       } catch (e: unknown) {
+        setAiStreamingText('');
         const rawMsg = (e as Error)?.message || 'AI service unavailable offline.';
-        const msg = /this operation was aborted/i.test(rawMsg)
+        const msg = /this operation was aborted|aborted/i.test(rawMsg)
           ? 'Request timed out or was aborted. Tap Retry to run it again.'
           : rawMsg;
         persistChat((prev) =>
@@ -3054,6 +3237,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             m.id === workId
               ? {
                   id: workId,
+                  threadId: tid,
                   kind: 'ai',
                   text: msg,
                   err: true,
@@ -3066,6 +3250,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       } finally {
         setAiBusy(false);
+        if (aiAbortRef.current === ctrl) aiAbortRef.current = null;
       }
     },
     [aiBusy, applyAiJsonText, persistChat]
@@ -3119,7 +3304,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const clearChat = useCallback(() => {
+    const tid = activeThreadIdRef.current;
     persistChat(() => []);
+    if (tid) {
+      try {
+        const all: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
+        const kept = all.filter((m) => m.threadId && m.threadId !== tid);
+        localStorage.setItem(LS.C, JSON.stringify(kept.map(({ videoUrl: _v, ...r }) => r)));
+      } catch {}
+      setChatThreads((prev) => {
+        const next = prev.filter((t) => t.id !== tid);
+        try {
+          localStorage.setItem(LS.THREADS, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      setActiveThreadId(null);
+      activeThreadIdRef.current = null;
+      try {
+        localStorage.removeItem(LS.ACTIVE_THREAD);
+      } catch {}
+    }
   }, [persistChat]);
 
   const saveCustomFx = useCallback(
@@ -3452,6 +3657,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     modelsLoading,
     modelsError,
     chatLog,
+    chatThreads,
+    activeThreadId,
+    aiStreamingText,
     aiBusy,
     skills,
     aiRefs,
@@ -3552,6 +3760,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     renderEntryVideo,
     jumpToClipEdit,
     clearChat,
+    newChat,
+    selectThread,
+    deleteThread,
+    stopAiRequest,
     saveCustomFx,
     deleteCustomFx,
     saveCustomAnim,
