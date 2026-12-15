@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CaptionAnim, CaptionPreset } from '../types/studio';
 import { findCalmOverlaySpot, formatTC, parseCaptionText } from '../engine/aiBridge';
+import { transcribeAudioWithTimestamps, wordsToCaptionItems } from '../engine/whistleStt';
 import { resolveBgmWindow, resolveVoiceWindow } from '../engine/audio';
 import { useStudio } from '../hooks/useStudioStore';
 import { AudioWaveformEditor } from './AudioWaveformEditor';
@@ -286,6 +287,40 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   };
 
   const st = project.captions.style;
+  const [sttBusy, setSttBusy] = useState(false);
+
+  const handleAutoTranscribe = async () => {
+    const assetId =
+      project.audio.voice?.asset ||
+      project.audio.bgm?.asset ||
+      project.tracks.find((t) => t.type === 'video' && t.asset)?.asset;
+    const audioBlob = assetId ? assets.find((a) => a.id === assetId)?.blob : undefined;
+    if (!audioBlob) {
+      notify('Add a voiceover, audio, or video clip first', true);
+      return;
+    }
+    setSttBusy(true);
+    try {
+      const res = await transcribeAudioWithTimestamps(audioBlob);
+      const items = res.words?.length
+        ? wordsToCaptionItems(res.words, 5)
+        : res.text.trim()
+          ? [{ id: `cap_${Date.now()}`, start: 0, end: Math.max(1, res.durationInSeconds || totalDuration), text: res.text.trim() }]
+          : [];
+      if (!items.length) {
+        notify('No speech detected in audio');
+        return;
+      }
+      updateProject((d) => {
+        d.captions.items = items;
+      });
+      notify(`Transcribed ${items.length} caption${items.length === 1 ? '' : 's'} with Whistle`);
+    } catch (e: unknown) {
+      notify((e as Error)?.message || 'Auto-transcribe failed', true);
+    } finally {
+      setSttBusy(false);
+    }
+  };
 
   const addSmartOverlay = () => {
     const id = 'o_' + Math.random().toString(36).slice(2, 6);
@@ -418,6 +453,16 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             className="min-h-[34px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
           >
             Tap to Time
+          </button>
+          <button
+            type="button"
+            disabled={sttBusy}
+            onClick={handleAutoTranscribe}
+            data-help-title="Auto-Transcribe Audio (Whistle)"
+            data-help-desc="Runs lightweight on-device Whistle STT to generate timed captions."
+            className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+          >
+            {sttBusy ? 'Transcribing…' : 'Auto-Transcribe'}
           </button>
         </div>
 
