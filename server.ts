@@ -59,19 +59,30 @@ async function startServer() {
 
   type ChatMessage = { role: string; content: unknown };
 
+  type ChatOut =
+    | { ok: true; status: 200; text: string; error: '' }
+    | { ok: false; status: number; text: ''; error: string }
+    | { ok: true; status: 200; text: undefined; error: ''; streamBody: any };
+
   const chatOpenAiCompatible = async (
     baseUrl: string,
     apiKey: string,
     model: string,
-    messages: ChatMessage[]
-  ): Promise<{ ok: boolean; status: number; text: string; error: string }> => {
+    messages: ChatMessage[],
+    stream = false
+  ): Promise<ChatOut> => {
     const cleanBase = normalizeOpenAiBase(baseUrl);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'User-Agent': 'Videen-Studio/1.0',
     };
     if (apiKey && apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
-    const payloadBody = JSON.stringify({ model: model.trim(), messages, temperature: 0.25 });
+    const payloadBody = JSON.stringify({
+      model: model.trim(),
+      messages,
+      temperature: 0.25,
+      ...(stream ? { stream: true } : {}),
+    });
 
     const sendChat = async (base: string) => {
       const ctrl = new AbortController();
@@ -83,6 +94,9 @@ async function startServer() {
           body: payloadBody,
           signal: ctrl.signal,
         });
+        if (stream && upstream.ok && upstream.body) {
+          return { upstream, rawText: '', data: {} as Record<string, unknown>, aborted: false };
+        }
         const rawText = await upstream.text();
         let data: Record<string, unknown> = {};
         try {
@@ -126,6 +140,10 @@ async function startServer() {
       };
     }
 
+    if (stream && chatRes.upstream.body) {
+      return { ok: true, status: 200, text: undefined, error: '', streamBody: chatRes.upstream.body };
+    }
+
     const data = chatRes.data as {
       choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
     };
@@ -134,8 +152,8 @@ async function startServer() {
       typeof content === 'string'
         ? content
         : Array.isArray(content)
-        ? content.map((part) => part?.text || '').join('\n')
-        : '';
+          ? content.map((part) => part?.text || '').join('\n')
+          : '';
     return { ok: true, status: 200, text, error: '' };
   };
 
@@ -257,32 +275,59 @@ async function startServer() {
 
   app.post('/api/ai', async (req, res) => {
     try {
-      const { prompt, imageDataUrl, systemInstruction, customProvider } = (req.body || {}) as {
+      const { prompt, messages: incomingRaw, imageDataUrl, systemInstruction, customProvider, stream } = (req.body || {}) as {
         prompt?: string;
+        messages?: ChatMessage[];
         imageDataUrl?: string | null;
         systemInstruction?: string;
+        stream?: boolean;
         customProvider?: { baseUrl?: string; apiKey?: string; model?: string } | null;
       };
 
-      if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      const wantStream = stream === true;
+      const incoming: ChatMessage[] = Array.isArray(incomingRaw)
+        ? incomingRaw.filter((m) => m && typeof m.role === 'string')
+        : [];
+      const lastUser = [...incoming].reverse().find((m) => m.role === 'user');
+      const lastUserText = typeof lastUser?.content === 'string' ? lastUser.content.trim() : '';
+      const effectivePrompt =
+        typeof prompt === 'string' && prompt.trim() ? prompt.trim() : lastUserText;
+
+      if (!effectivePrompt && !incoming.length) {
         res.status(400).json({ error: 'Prompt is required.' });
         return;
       }
 
-      const messages: ChatMessage[] = [];
-      if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
-        messages.push({ role: 'system', content: systemInstruction.trim() });
-      }
-      if (typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
-        messages.push({
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: imageDataUrl } },
-          ],
+      let messages: ChatMessage[];
+      if (incoming.length) {
+        messages = incoming.map((m) => {
+          if (m.role === 'user' && m === lastUser && typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
+            return {
+              role: 'user',
+              content: [
+                { type: 'text', text: effectivePrompt },
+                { type: 'image_url', image_url: { url: imageDataUrl } },
+              ],
+            };
+          }
+          return m;
         });
       } else {
-        messages.push({ role: 'user', content: prompt });
+        messages = [];
+        if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
+          messages.push({ role: 'system', content: systemInstruction.trim() });
+        }
+        if (typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
+          messages.push({
+            role: 'user',
+            content: [
+              { type: 'text', text: effectivePrompt },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          });
+        } else {
+          messages.push({ role: 'user', content: effectivePrompt });
+        }
       }
 
       let provider:
@@ -304,7 +349,25 @@ async function startServer() {
       }
 
       if (provider && provider.key) {
-        const out = await chatOpenAiCompatible(provider.base, provider.key, provider.model, messages);
+        const out = await chatOpenAiCompatible(provider.base, provider.key, provider.model, messages, wantStream);
+        if (out.ok && 'streamBody' in out && out.streamBody) {
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+          const reader = out.streamBody.getReader();
+          const pump = async () => {
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                res.write(value);
+              }
+            } catch {}
+            res.end();
+          };
+          pump();
+          return;
+        }
         if (out.ok) {
           res.json({ text: out.text });
           return;
@@ -342,10 +405,51 @@ async function startServer() {
         ? {
             parts: [
               { inlineData: { mimeType: 'image/jpeg', data: b64 } },
-              { text: prompt },
+              { text: effectivePrompt },
             ],
           }
-        : prompt;
+        : effectivePrompt;
+
+      if (wantStream) {
+        const gemContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
+        for (const m of messages) {
+          if (m.role === 'system') continue;
+          const txt = typeof m.content === 'string' ? m.content : '';
+          if (!txt) continue;
+          gemContents.push({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: txt }],
+          });
+        }
+        if (!gemContents.length) {
+          gemContents.push({ role: 'user', parts: [{ text: effectivePrompt }] });
+        }
+        const streamRes = await ai.models.generateContentStream({
+          model: 'gemini-4-hydrogen',
+          contents: gemContents,
+          config: {
+            ...(typeof systemInstruction === 'string' && systemInstruction.trim()
+              ? { systemInstruction: systemInstruction.trim() }
+              : {}),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          },
+        });
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        for await (const chunk of streamRes) {
+          const txt = chunk.text || '';
+          if (txt) {
+            const payload = JSON.stringify({
+              choices: [{ delta: { content: txt } }],
+            });
+            res.write(`data: ${payload}\n\n`);
+          }
+        }
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',

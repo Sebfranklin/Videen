@@ -3,9 +3,9 @@
 // caller may bring its own OpenAI-compatible provider instead, and Gemini is
 // only a fallback when a server key is configured and Token Harbor fails.
 //
-// The `:free` routes are listed by Token Harbor but are refused until the
-// account's free allowance resets, so the defaults are the base slugs that
-// answer today. `TOKENHARBOR_MODEL` overrides the default without a code change.
+// Accepts either the legacy { prompt } shape or { messages[] } with history.
+// When stream:true is set it passes stream:true upstream and relays SSE so
+// long generations appear token by token instead of after a 90s buffer.
 
 type Env = {
   TOKENHARBOR_API_KEY?: string;
@@ -82,29 +82,57 @@ const extractProviderError = (data: Record<string, unknown>, rawText: string, st
   return snippet || `Provider returned HTTP ${status}`;
 };
 
+const sseHeaders = {
+  'Content-Type': 'text/event-stream',
+  'Cache-Control': 'no-cache',
+  Connection: 'keep-alive',
+} as const;
+
+const withTimeout = async <T>(fn: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fn(ctrl.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 const chatOpenAiCompatible = async (
   baseUrl: string,
   apiKey: string,
   model: string,
-  messages: ChatMessage[]
-): Promise<{ ok: boolean; status: number; text: string; error: string }> => {
+  messages: ChatMessage[],
+  stream = false
+): Promise<
+  | { ok: true; status: 200; text: string; error: '' }
+  | { ok: false; status: number; text: ''; error: string }
+  | { ok: true; status: 200; streamBody: ReadableStream<Uint8Array>; text: undefined; error: '' }
+> => {
   const cleanBase = normalizeOpenAiBase(baseUrl);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'User-Agent': 'Videen-Studio/1.0',
   };
   if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
-  const payloadBody = JSON.stringify({ model: model.trim(), messages, temperature: 0.25 });
+  const payloadBody = JSON.stringify({
+    model: model.trim(),
+    messages,
+    temperature: 0.25,
+    ...(stream ? { stream: true } : {}),
+  });
 
-  const sendChat = async (base: string) => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 90000);
-    const upstream = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: payloadBody,
-      signal: ctrl.signal,
-    }).finally(() => clearTimeout(timer));
+  const sendChat = async (
+    base: string
+  ): Promise<{ upstream: Response; rawText: string; data: Record<string, unknown> }> => {
+    const upstream = await withTimeout(
+      (signal) =>
+        fetch(`${base}/chat/completions`, { method: 'POST', headers, body: payloadBody, signal }),
+      90000
+    );
+    if (stream && upstream.ok && upstream.body) {
+      return { upstream, rawText: '', data: {} };
+    }
     const rawText = await upstream.text();
     let data: Record<string, unknown> = {};
     try {
@@ -128,6 +156,10 @@ const chatOpenAiCompatible = async (
     };
   }
 
+  if (stream && chatRes.upstream.body) {
+    return { ok: true, status: 200, streamBody: chatRes.upstream.body, text: undefined, error: '' };
+  }
+
   const data = chatRes.data as {
     choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
   };
@@ -136,8 +168,8 @@ const chatOpenAiCompatible = async (
     typeof content === 'string'
       ? content
       : Array.isArray(content)
-      ? content.map((part) => part?.text || '').join('\n')
-      : '';
+        ? content.map((part) => part?.text || '').join('\n')
+        : '';
   return { ok: true, status: 200, text, error: '' };
 };
 
@@ -145,7 +177,9 @@ const runGemini = async (
   env: Env,
   prompt: string,
   imageDataUrl: string | null,
-  systemInstruction: string
+  systemInstruction: string,
+  stream = false,
+  history: ChatMessage[] = []
 ): Promise<Response> => {
   const apiKey = env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -160,30 +194,79 @@ const runGemini = async (
     imageDataUrl && /^data:([^;,]+)/.exec(imageDataUrl)?.[1]
       ? /^data:([^;,]+)/.exec(imageDataUrl)![1]
       : 'image/jpeg';
-  const parts: Array<Record<string, unknown>> = b64
-    ? [
-        { inlineData: { mimeType, data: b64 } },
-        { text: prompt },
-      ]
-    : [{ text: prompt }];
+
+  const contents: Array<Record<string, unknown>> = [];
+  for (const m of history) {
+    if (m.role === 'system') continue;
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    const txt = typeof m.content === 'string' ? m.content : '';
+    if (txt) contents.push({ role, parts: [{ text: txt }] });
+  }
+  if (b64) {
+    contents.push({
+      role: 'user',
+      parts: [{ inlineData: { mimeType, data: b64 } }, { text: prompt }],
+    });
+  } else if (prompt) {
+    contents.push({ role: 'user', parts: [{ text: prompt }] });
+  }
 
   const model = (env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
-  const upstream = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        ...(systemInstruction.trim()
-          ? { systemInstruction: { parts: [{ text: systemInstruction.trim() }] } }
-          : {}),
-        generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } },
-      }),
+
+  if (stream) {
+    const upstream = await withTimeout(
+      (signal) =>
+        fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({
+              contents,
+              ...(systemInstruction.trim()
+                ? { systemInstruction: { parts: [{ text: systemInstruction.trim() }] } }
+                : {}),
+              generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } },
+            }),
+            signal,
+          }
+        ),
+      90000
+    );
+    if (!upstream.ok || !upstream.body) {
+      const errData = (await upstream.json().catch(() => null)) as { error?: { message?: string } } | null;
+      return json(
+        { error: errData?.error?.message || `AI request failed (${upstream.status})` },
+        upstream.status
+      );
     }
+    const transform = new TransformStream({
+      transform(chunk, controller) {
+        controller.enqueue(chunk);
+      },
+    });
+    upstream.body.pipeTo(transform.writable).catch(() => {});
+    return new Response(transform.readable, { headers: sseHeaders });
+  }
+
+  const upstream = await withTimeout(
+    (signal) =>
+      fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents,
+            ...(systemInstruction.trim()
+              ? { systemInstruction: { parts: [{ text: systemInstruction.trim() }] } }
+              : {}),
+            generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } },
+          }),
+          signal,
+        }
+      ),
+    90000
   );
 
   const data = (await upstream.json().catch(() => null)) as
@@ -194,10 +277,7 @@ const runGemini = async (
     return json({ error: data?.error?.message || `AI request failed (${upstream.status})` }, upstream.status);
   }
 
-  const text = (data?.candidates?.[0]?.content?.parts || [])
-    .map((p) => p.text || '')
-    .join('');
-
+  const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   return json({ text });
 };
 
@@ -209,8 +289,10 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
 
   let body: {
     prompt?: string;
+    messages?: ChatMessage[];
     imageDataUrl?: string | null;
     systemInstruction?: string;
+    stream?: boolean;
     customProvider?: { baseUrl?: string; apiKey?: string; model?: string } | null;
   };
   try {
@@ -219,32 +301,67 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
     return json({ error: 'Body must be JSON.' }, 400);
   }
 
+  const wantStream = body.stream === true;
+  const incoming: ChatMessage[] = Array.isArray(body.messages)
+    ? body.messages.filter((m) => m && typeof m.role === 'string')
+    : [];
+
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-  if (!prompt) {
+  const lastUser = [...incoming].reverse().find((m) => m.role === 'user');
+  const lastUserText = typeof lastUser?.content === 'string' ? lastUser.content.trim() : '';
+  const effectivePrompt = prompt || lastUserText;
+  if (!effectivePrompt && !incoming.length) {
     return json({ error: 'Prompt is required.' }, 400);
   }
 
-  const systemInstruction = typeof body.systemInstruction === 'string' ? body.systemInstruction : '';
+  const systemInstruction =
+    (typeof body.systemInstruction === 'string' && body.systemInstruction) ||
+    (typeof incoming.find((m) => m.role === 'system')?.content === 'string'
+      ? (incoming.find((m) => m.role === 'system')!.content as string)
+      : '');
   const imageDataUrl =
     typeof body.imageDataUrl === 'string' && body.imageDataUrl.startsWith('data:image/')
       ? body.imageDataUrl
       : null;
 
-  const messages: ChatMessage[] = [];
-  if (systemInstruction.trim()) {
-    messages.push({ role: 'system', content: systemInstruction.trim() });
-  }
-  messages.push(
-    imageDataUrl
-      ? {
+  let messages: ChatMessage[];
+  if (incoming.length) {
+    messages = incoming.map((m) => {
+      if (m.role === 'user' && imageDataUrl && m === lastUser) {
+        return {
           role: 'user',
           content: [
-            { type: 'text', text: prompt },
+            { type: 'text', text: effectivePrompt },
             { type: 'image_url', image_url: { url: imageDataUrl } },
           ],
-        }
-      : { role: 'user', content: prompt }
-  );
+        };
+      }
+      return m;
+    });
+    if (imageDataUrl && !messages.some((m) => m === lastUser)) {
+      messages.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: effectivePrompt },
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+        ],
+      });
+    }
+  } else {
+    messages = [];
+    if (systemInstruction.trim()) messages.push({ role: 'system', content: systemInstruction.trim() });
+    messages.push(
+      imageDataUrl
+        ? {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          }
+        : { role: 'user', content: prompt }
+    );
+  }
 
   const serverKey = (env.TOKENHARBOR_API_KEY || env.TH_API_KEY || '').trim();
   const serverBase = (env.TOKENHARBOR_BASE_URL || DEFAULT_TOKENHARBOR_BASE).replace(/\/+$/, '');
@@ -267,17 +384,20 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
 
   try {
     if (provider && provider.key) {
-      const out = await chatOpenAiCompatible(provider.base, provider.key, provider.model, messages);
-      if (out.ok) {
+      const out = await chatOpenAiCompatible(provider.base, provider.key, provider.model, messages, wantStream);
+      if (out.ok && 'streamBody' in out && out.streamBody) {
+        return new Response(out.streamBody, { headers: sseHeaders });
+      }
+      if (out.ok && 'text' in out) {
         return json({ text: out.text });
       }
       if (!provider.isServerDefault || !env.GEMINI_API_KEY) {
-        return json({ error: out.error }, out.status);
+        return json({ error: (out as { error: string }).error }, (out as { status: number }).status);
       }
     }
 
     if (env.GEMINI_API_KEY) {
-      return await runGemini(env, prompt, imageDataUrl, systemInstruction);
+      return await runGemini(env, effectivePrompt, imageDataUrl, systemInstruction, wantStream, messages);
     }
 
     return json(
