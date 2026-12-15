@@ -285,7 +285,13 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
       503
     );
   } catch (err: unknown) {
-    const e = err as { status?: number; message?: string };
+    const e = err as { name?: string; status?: number; message?: string };
+    if (e?.name === 'AbortError') {
+      return json(
+        { error: 'AI provider timed out after 45s. Try again or switch to a faster model.' },
+        504
+      );
+    }
     const status = typeof e?.status === 'number' && e.status >= 400 ? e.status : 500;
     return json({ error: e?.message || 'AI request failed.' }, status);
   }
