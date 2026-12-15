@@ -13,7 +13,15 @@ import {
 } from 'lucide-react';
 import { CaptionAnim, CaptionPreset } from '../types/studio';
 import { findCalmOverlaySpot, formatTC, parseCaptionText } from '../engine/aiBridge';
-import { transcribeAudioWithTimestamps, wordsToCaptionItems } from '../engine/whistleStt';
+import {
+  clearWhistleCache,
+  downloadWhistleModel,
+  getWhistleModelState,
+  subscribeWhistleModelState,
+  transcribeAudioWithTimestamps,
+  wordsToCaptionItems,
+  type WhistleModelState,
+} from '../engine/whistleStt';
 import { resolveBgmWindow, resolveVoiceWindow } from '../engine/audio';
 import { useStudio } from '../hooks/useStudioStore';
 import { AudioWaveformEditor } from './AudioWaveformEditor';
@@ -288,6 +296,28 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
 
   const st = project.captions.style;
   const [sttBusy, setSttBusy] = useState(false);
+  const [sttPct, setSttPct] = useState(0);
+  const [whistleState, setWhistleState] = useState<WhistleModelState>(() => getWhistleModelState());
+  const [whistleBusy, setWhistleBusy] = useState(false);
+
+  useEffect(() => subscribeWhistleModelState(setWhistleState), []);
+
+  const handleDownloadWhistle = async () => {
+    setWhistleBusy(true);
+    try {
+      await downloadWhistleModel();
+      notify('Whistle model cached — transcription will work offline');
+    } catch (e: unknown) {
+      notify((e as Error)?.message || 'Whistle download failed', true);
+    } finally {
+      setWhistleBusy(false);
+    }
+  };
+
+  const handleClearWhistle = () => {
+    clearWhistleCache();
+    notify('Whistle model cache cleared');
+  };
 
   const handleAutoTranscribe = async () => {
     const assetId =
@@ -300,8 +330,11 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
       return;
     }
     setSttBusy(true);
+    setSttPct(0);
     try {
-      const res = await transcribeAudioWithTimestamps(audioBlob);
+      const res = await transcribeAudioWithTimestamps(audioBlob, {
+        onProgress: (pct) => setSttPct(pct),
+      });
       const items = res.words?.length
         ? wordsToCaptionItems(res.words, 5)
         : res.text.trim()
@@ -313,12 +346,17 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
       }
       updateProject((d) => {
         d.captions.items = items;
+        if (res.words?.length) d.captions.transcriptWords = res.words;
+        if (res.text.trim()) d.captions.transcriptText = res.text.trim();
       });
-      notify(`Transcribed ${items.length} caption${items.length === 1 ? '' : 's'} with Whistle`);
+      notify(
+        `Transcribed ${items.length} caption${items.length === 1 ? '' : 's'} with Whistle${res.words?.length ? ` (${res.words.length} timed words saved for the AI)` : ''}`
+      );
     } catch (e: unknown) {
       notify((e as Error)?.message || 'Auto-transcribe failed', true);
     } finally {
       setSttBusy(false);
+      setSttPct(0);
     }
   };
 
@@ -462,8 +500,31 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             data-help-desc="Runs lightweight on-device Whistle STT to generate timed captions."
             className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-semibold text-white whitespace-nowrap shrink-0"
           >
-            {sttBusy ? 'Transcribing…' : 'Auto-Transcribe'}
+            {sttBusy ? `Transcribing… ${sttPct}%` : 'Auto-Transcribe'}
           </button>
+          <button
+            type="button"
+            disabled={whistleBusy || whistleState.status === 'cached'}
+            onClick={handleDownloadWhistle}
+            data-help-title="Download Whistle Model"
+            data-help-desc="Download the 16.9 MB on-device speech model once, at your pace. Transcription then works offline."
+            className="min-h-[34px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 text-xs font-semibold text-zinc-800 dark:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            {whistleBusy || whistleState.status === 'downloading'
+              ? `Downloading… ${whistleState.progress}%`
+              : whistleState.status === 'cached'
+                ? 'Whistle Cached ✓'
+                : 'Download Whistle (16.9 MB)'}
+          </button>
+          {whistleState.status === 'cached' && (
+            <button
+              type="button"
+              onClick={handleClearWhistle}
+              className="min-h-[34px] px-2.5 rounded-xl text-xs font-medium text-zinc-500 hover:text-red-500 whitespace-nowrap shrink-0"
+            >
+              Clear cache
+            </button>
+          )}
         </div>
 
         {tapLines.length > 0 && (
