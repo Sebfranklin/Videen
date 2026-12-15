@@ -1824,6 +1824,35 @@ export function buildCompactBrief(
       ? `\n\n## Pinned References (target these exact items)\n${JSON.stringify(opts.pinnedRefs)}`
       : '';
 
+  const compactProject = {
+    meta: project.meta,
+    audio: project.audio,
+    tracks: project.tracks.map((t) => {
+      const { thumbUrl: _thumb, ...rest } = t as Track & { thumbUrl?: string };
+      return rest;
+    }),
+    overlays: project.overlays,
+    captions: {
+      style: project.captions.style,
+      items: project.captions.items,
+    },
+    customFx: Object.keys(project.customFx || {}),
+    customAnims: Object.keys(project.customAnims || {}),
+    customTransitions: Object.keys(project.customTransitions || {}),
+    notes: compactNotes,
+  };
+
+  const transcriptSection = (() => {
+    const words = project.captions.transcriptWords || [];
+    const text = project.captions.transcriptText || '';
+    if (!words.length && !text) return '';
+    const lines = words
+      .slice(0, 400)
+      .map((w) => `[${w.start.toFixed(2)}-${w.end.toFixed(2)}] ${w.word}`)
+      .join(' ');
+    return `\n\n## Transcript (Whistle, word-timed — cut on these exact times)\n${text ? text.slice(0, 4000) : ''}${lines ? `\nWords: ${lines}` : ''}`;
+  })();
+
   const body =
     `## Canvas & Spatial Bounds\n` +
     JSON.stringify({
@@ -1843,7 +1872,8 @@ export function buildCompactBrief(
     }) +
     `\n\n## Assets\n${JSON.stringify(assets)}\n\n## Spatial Free-Space & Avoidance Map\n${JSON.stringify(compactNotes)}` +
     refSection +
-    `\n\n## Project\n${JSON.stringify(project)}`;
+    transcriptSection +
+    `\n\n## Project (compact)\n${JSON.stringify(compactProject)}`;
 
   if (!includeSkill) return body;
   const skillText = opts.skills ? buildSystemSkillPrompt(opts.skills) : FULL_SKILL;
@@ -1939,11 +1969,83 @@ export async function fetchProviderModels(baseUrl: string, apiKey = ''): Promise
   return Array.isArray(payload?.models) ? payload!.models : [];
 }
 
-export async function callServerAI(
-  prompt: string,
+export interface AiChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: unknown;
+}
+
+export interface CallServerAIOptions {
+  onDelta?: (accumulatedText: string) => void;
+  signal?: AbortSignal;
+  stream?: boolean;
+}
+
+function extractStreamDelta(obj: Record<string, unknown>): string {
+  const choices = obj?.choices as Array<Record<string, unknown>> | undefined;
+  const first = choices?.[0] as Record<string, unknown> | undefined;
+  const delta = first?.delta as Record<string, unknown> | undefined;
+  const dc = delta?.content;
+  if (typeof dc === 'string') return dc;
+  if (Array.isArray(dc)) {
+    return dc.map((p) => (p as { text?: string })?.text || '').join('');
+  }
+  const msg = first?.message as Record<string, unknown> | undefined;
+  const mc = msg?.content;
+  if (typeof mc === 'string') return mc;
+  if (Array.isArray(mc)) return mc.map((p) => (p as { text?: string })?.text || '').join('');
+  const text = obj?.text;
+  return typeof text === 'string' ? text : '';
+}
+
+async function readSseStream(res: Response, onDelta?: (acc: string) => void): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let buf = '';
+  let acc = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      try {
+        const obj = JSON.parse(data) as Record<string, unknown>;
+        const delta = extractStreamDelta(obj);
+        if (delta) {
+          acc += delta;
+          onDelta?.(acc);
+        }
+      } catch {}
+    }
+  }
+  if (buf.trim().startsWith('data:')) {
+    const data = buf.trim().slice(5).trim();
+    if (data && data !== '[DONE]') {
+      try {
+        const delta = extractStreamDelta(JSON.parse(data) as Record<string, unknown>);
+        if (delta) {
+          acc += delta;
+          onDelta?.(acc);
+        }
+      } catch {}
+    }
+  }
+  return acc;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function callServerAIMessages(
+  messages: AiChatMessage[],
   imgDataUrl: string | null = null,
-  systemInstruction?: string,
-  byok?: ByokConfig | null
+  byok?: ByokConfig | null,
+  opts?: CallServerAIOptions
 ): Promise<string> {
   const useCustom = Boolean(byok && byok.provider === 'openai' && byok.baseUrl?.trim() && byok.model?.trim());
   const customProvider = useCustom
@@ -1953,61 +2055,118 @@ export async function callServerAI(
         model: byok!.model.trim(),
       }
     : undefined;
+  const wantStream = opts?.stream !== false && Boolean(opts?.onDelta);
+  const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+  const promptText =
+    typeof lastUser?.content === 'string' ? lastUser.content : '';
 
   if (customProvider && isLocalEndpoint(customProvider.baseUrl)) {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (customProvider.apiKey.trim()) headers.Authorization = `Bearer ${customProvider.apiKey.trim()}`;
-      const messages: Array<{ role: string; content: unknown }> = [];
-      if (systemInstruction?.trim()) messages.push({ role: 'system', content: systemInstruction.trim() });
-      messages.push({
-        role: 'user',
-        content: imgDataUrl?.startsWith('data:image/')
-          ? [
-              { type: 'text', text: prompt },
+      if (customProvider.apiKey.trim())
+        headers.Authorization = `Bearer ${customProvider.apiKey.trim()}`;
+      const directMessages: AiChatMessage[] = messages.map((m, i) => {
+        if (i === messages.length - 1 && m.role === 'user' && imgDataUrl?.startsWith('data:image/')) {
+          return {
+            role: 'user',
+            content: [
+              { type: 'text', text: typeof m.content === 'string' ? m.content : promptText },
               { type: 'image_url', image_url: { url: imgDataUrl } },
-            ]
-          : prompt,
+            ],
+          };
+        }
+        return m;
       });
       const r = await fetch(`${customProvider.baseUrl}/chat/completions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model: customProvider.model, messages, temperature: 0.25 }),
+        body: JSON.stringify({ model: customProvider.model, messages: directMessages, temperature: 0.25 }),
+        signal: opts?.signal,
       });
       if (r.ok) {
+        const isSse = (r.headers.get('content-type') || '').includes('text/event-stream');
+        if (isSse && wantStream) return await readSseStream(r, opts?.onDelta);
         const d = await r.json();
         const c = d?.choices?.[0]?.message?.content;
         if (typeof c === 'string') return c;
       }
-    } catch {}
+    } catch (e) {
+      if ((e as { name?: string })?.name === 'AbortError') throw e;
+    }
   }
 
-  let res: Response;
-  try {
-    res = await fetch('/api/ai', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, imageDataUrl: imgDataUrl, systemInstruction, customProvider }),
-    });
-  } catch (err: unknown) {
-    const e = err as { name?: string; message?: string };
-    if (e?.name === 'AbortError' || /abort/i.test(e?.message || '')) {
-      throw new Error('Request timed out or was aborted. Tap Retry to run it again.');
+  const bodyObj: Record<string, unknown> = {
+    messages,
+    prompt: promptText,
+    imageDataUrl: imgDataUrl,
+    customProvider,
+    stream: wantStream,
+  };
+  const systemMsg = messages.find((m) => m.role === 'system');
+  if (systemMsg && typeof systemMsg.content === 'string') bodyObj.systemInstruction = systemMsg.content;
+
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await sleep(700);
+    if (opts?.signal?.aborted) throw new Error('Request aborted.');
+    let res: Response;
+    try {
+      res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyObj),
+        signal: opts?.signal,
+      });
+    } catch (err: unknown) {
+      const e = err as { name?: string; message?: string };
+      if (e?.name === 'AbortError' || /abort/i.test(e?.message || '') || opts?.signal?.aborted) {
+        throw new Error('Request timed out or was aborted. Tap Retry to run it again.');
+      }
+      lastErr = err as Error;
+      continue;
     }
-    throw err;
-  }
-  let payload: { text?: string; error?: string } | null = null;
-  try {
-    payload = await res.json();
-  } catch {}
-  if (!res.ok) {
-    const rawErr = payload?.error || `AI request failed (${res.status})`;
-    if (/this operation was aborted/i.test(rawErr)) {
-      throw new Error('AI provider timed out waiting for a response. Tap Retry or try a faster model.');
+
+    const ctype = res.headers.get('content-type') || '';
+    if (wantStream && ctype.includes('text/event-stream') && res.body) {
+      try {
+        const text = await readSseStream(res, opts?.onDelta);
+        if (text) return text;
+      } catch {}
+      // Empty stream: fall through to a buffered retry below.
     }
-    throw new Error(rawErr);
+
+    let payload: { text?: string; error?: string } | null = null;
+    try {
+      payload = await res.json();
+    } catch {}
+    if (!res.ok) {
+      const rawErr = payload?.error || `AI request failed (${res.status})`;
+      const retryable = [429, 502, 503, 504].includes(res.status);
+      if (retryable && attempt === 0) {
+        lastErr = new Error(rawErr);
+        continue;
+      }
+      if (/this operation was aborted/i.test(rawErr)) {
+        throw new Error('AI provider timed out waiting for a response. Tap Retry or try a faster model.');
+      }
+      throw new Error(rawErr);
+    }
+    return payload?.text || '';
   }
-  return payload?.text || '';
+  throw lastErr || new Error('AI request failed.');
+}
+
+export async function callServerAI(
+  prompt: string,
+  imgDataUrl: string | null = null,
+  systemInstruction?: string,
+  byok?: ByokConfig | null,
+  opts?: CallServerAIOptions
+): Promise<string> {
+  const messages: AiChatMessage[] = [];
+  if (systemInstruction?.trim()) messages.push({ role: 'system', content: systemInstruction.trim() });
+  messages.push({ role: 'user', content: prompt });
+  return callServerAIMessages(messages, imgDataUrl, byok, opts);
 }
 
 function parseTimeToken(s: string): number | null {
