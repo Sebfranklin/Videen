@@ -163,7 +163,8 @@ export function buildSystemSkillPrompt(skills: SkillDoc[] = []): string {
     ? `\n\n## Optional User Guidelines (.md)\n` +
       active.map((s) => `### ${s.name}\n${s.content.trim()}`).join('\n\n')
     : '';
-  return `${FULL_SKILL}${customBlock}`;
+  const replyVsActionRule = `\n\n## Reply vs Action Rule\nIf the user is asking a question, greeting, or asking for advice, ideas, or an explanation—and NOT asking to edit, add, remove, or change the video/project—answer in "summary" only and return "ops": []. Only emit "ops" when the user explicitly asks to modify the project.`;
+  return `${FULL_SKILL}${replyVsActionRule}${customBlock}`;
 }
 
 export const TOKENHARBOR_BASE_URL = 'https://tokenharbor.ai/v1';
