@@ -98,7 +98,7 @@ const chatOpenAiCompatible = async (
 
   const sendChat = async (base: string) => {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 45000);
+    const timer = setTimeout(() => ctrl.abort(), 90000);
     const upstream = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers,
@@ -288,7 +288,7 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
     const e = err as { name?: string; status?: number; message?: string };
     if (e?.name === 'AbortError') {
       return json(
-        { error: 'AI provider timed out after 45s. Try again or switch to a faster model.' },
+        { error: 'AI provider timed out after 90s. Try again or switch to a faster model.' },
         504
       );
     }
