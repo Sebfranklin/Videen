@@ -49,6 +49,12 @@ function setModelState(next: Partial<WhistleModelState>) {
   });
 }
 
+export function downloadPercent(p: DownloadProgress): number {
+  if (p.percentage != null) return Math.round(p.percentage);
+  if (p.total && p.total > 0) return Math.round((p.loaded / p.total) * 100);
+  return 0;
+}
+
 async function getWhistle(onProgress?: (p: DownloadProgress) => void): Promise<Whistle> {
   if (!whistlePromise) {
     setModelState({ status: 'checking', progress: 0, loaded: 0, error: undefined });
@@ -57,12 +63,7 @@ async function getWhistle(onProgress?: (p: DownloadProgress) => void): Promise<W
         m.createWhistle({
           cache: true,
           onDownloadProgress: (p: DownloadProgress) => {
-            const pct =
-              p.percentage != null
-                ? Math.round(p.percentage)
-                : p.total && p.total > 0
-                  ? Math.round((p.loaded / p.total) * 100)
-                  : 0;
+            const pct = downloadPercent(p);
             setModelState({
               status: pct >= 100 ? 'cached' : 'downloading',
               progress: pct,
@@ -129,17 +130,20 @@ export async function transcribeAudioWithTimestamps(
   }
 ): Promise<Omit<TranscriptionResult, 'words'> & { words: TranscriptWordItem[] }> {
   // Model download is the first half of the wait on a fresh device; surface
-  // it instead of sitting at 0% (previously getWhistle() got no callback).
-  const whistle = await getWhistle((p) => {
-    const pct =
-      p.percentage != null
-        ? Math.round(p.percentage)
-        : p.total && p.total > 0
-          ? Math.round((p.loaded / p.total) * 100)
-          : 0;
-    if (pct < 100) options?.onPhase?.('download');
-    options?.onProgress?.(Math.min(50, Math.round(pct / 2)));
+  // it via the shared model-state subscription (not getWhistle's first-caller
+  // callback, which a concurrent downloadWhistleModel() would steal).
+  const unsub = subscribeWhistleModelState((s) => {
+    if (s.status === 'downloading' || s.status === 'checking') {
+      options?.onPhase?.('download');
+      options?.onProgress?.(Math.min(50, Math.round(s.progress / 2)));
+    }
   });
+  let whistle: Whistle;
+  try {
+    whistle = await getWhistle();
+  } finally {
+    unsub();
+  }
   options?.onPhase?.('inference');
 
   if (typeof Blob !== 'undefined' && audio instanceof Blob) {

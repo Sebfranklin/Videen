@@ -60,12 +60,22 @@ import { templateById } from '../engine/templates';
 // ~550kB raw off the initial bundle.
 let mediaModPromise: Promise<typeof import('../engine/mediabunnyMedia')> | null = null;
 const loadMedia = () => {
-  if (!mediaModPromise) mediaModPromise = import('../engine/mediabunnyMedia');
+  if (!mediaModPromise) {
+    mediaModPromise = import('../engine/mediabunnyMedia').catch((e) => {
+      mediaModPromise = null; // never cache a failed chunk load — retry next time
+      throw e;
+    });
+  }
   return mediaModPromise;
 };
 let exporterModPromise: Promise<typeof import('../engine/exporter')> | null = null;
 const loadExporter = () => {
-  if (!exporterModPromise) exporterModPromise = import('../engine/exporter');
+  if (!exporterModPromise) {
+    exporterModPromise = import('../engine/exporter').catch((e) => {
+      exporterModPromise = null;
+      throw e;
+    });
+  }
   return exporterModPromise;
 };
 import { cutSilences, findSilenceGaps } from '../engine/silenceCut';
@@ -1435,6 +1445,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         stopLiveAudio();
         poolARef.current?.pause();
         poolBRef.current?.pause();
+        // Sync React state to the final ref position (throttle may lag 66ms).
+        lastPlayheadUiRef.current = performance.now();
+        setPlayhead(playheadRef.current);
         renderFrameNow(playheadRef.current);
       }
     },
