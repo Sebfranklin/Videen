@@ -678,7 +678,7 @@ export const TimelinePanel: React.FC = () => {
                 onClick={() => openEditorPanel('audio')}
                 title="Music & Voiceover"
                 aria-label="Add music or voiceover"
-                className="h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
               >
                 <Music className="w-4 h-4" />
               </button>
@@ -687,7 +687,7 @@ export const TimelinePanel: React.FC = () => {
                 onClick={() => openEditorPanel('text')}
                 title="Subtitles & Text"
                 aria-label="Add subtitle"
-                className="h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
               >
                 <Type className="w-4 h-4" />
               </button>
@@ -696,7 +696,7 @@ export const TimelinePanel: React.FC = () => {
                 onClick={() => openEditorPanel('overlay')}
                 title="Stickers & Overlays"
                 aria-label="Add sticker or overlay"
-                className="h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
               >
                 <Layers className="w-4 h-4" />
               </button>
@@ -904,7 +904,7 @@ export const TimelinePanel: React.FC = () => {
                     onClick={() => openPicker('append')}
                     title="Add photos or videos"
                     aria-label="Select and add clips"
-                    className="w-8 h-full rounded-lg bg-white dark:bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center justify-center shrink-0 shadow-sm transition-colors"
+                    className="w-11 h-11 rounded-lg bg-white dark:bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center justify-center shrink-0 shadow-sm transition-colors"
                   >
                     <Plus className="w-4 h-4 stroke-[2.5]" />
                   </button>
@@ -1061,7 +1061,7 @@ export const TimelinePanel: React.FC = () => {
                         onClick={() => openPicker('append')}
                         title="Add clip at end"
                         aria-label="Add clip at end"
-                        className="w-8 h-full rounded-lg bg-white dark:bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center justify-center shrink-0 shadow-sm transition-colors"
+                        className="w-11 h-11 rounded-lg bg-white dark:bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center justify-center shrink-0 shadow-sm transition-colors"
                       >
                         <Plus className="w-4 h-4 stroke-[2.5]" />
                       </button>
