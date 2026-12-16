@@ -676,6 +676,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [playhead, setPlayhead] = useState(0);
   const playheadRef = useRef(0);
+  const lastPlayheadUiRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const playingRef = useRef(false);
   const [playingTrackIndex, setPlayingTrackIndex] = useState(-1);
@@ -1417,7 +1418,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return;
           }
           playheadRef.current = nextT;
-          setPlayhead(nextT);
+          // Throttle React state: the canvas renders from nextT directly, so
+          // the readout only needs ~15fps — at 60fps every context consumer
+          // re-rendered each frame (163-field value object).
+          const nowMs = performance.now();
+          if (nowMs - lastPlayheadUiRef.current >= 66) {
+            lastPlayheadUiRef.current = nowMs;
+            setPlayhead(nextT);
+          }
           renderFrameNow(nextT);
           rafIdRef.current = requestAnimationFrame(step);
         };
