@@ -181,3 +181,23 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
 export function templateById(id: string): VideoTemplate | undefined {
   return VIDEO_TEMPLATES.find((t) => t.id === id);
 }
+
+export interface TemplatePreview {
+  track: Track;
+  beats: Array<{ text: string; duration: number }>;
+  duration: number;
+}
+
+export function getTemplatePreview(template: VideoTemplate): TemplatePreview {
+  const tracks = template.build().tracks;
+  const cardTracks = tracks.filter((track) => track.type === 'card' && track.card);
+  const first = cardTracks[0] ?? tracks[0];
+  return {
+    track: first,
+    beats: cardTracks.map((track) => ({
+      text: track.card?.headline.replace(/\s+/g, ' ').trim() || track.label,
+      duration: track.duration ?? 0,
+    })),
+    duration: tracks.reduce((total, track) => total + (track.duration ?? 0), 0),
+  };
+}
