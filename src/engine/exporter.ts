@@ -2,7 +2,7 @@ import type { AssetMeta, CustomAnimDef, CustomFxDef, CustomTransDef, Project, Tr
 import { getAudioCtx, mixProjectAudioOffline } from './audio';
 import { idbGetAsset } from './idb';
 import { audioBufferToWavBlob } from './muxers';
-import { MbMP4Muxer, MbWebMMuxer } from './mediabunnyMuxers';
+import { MbMP4Muxer, MbWebMMuxer, canStreamToDisk, pickSaveWritable } from './mediabunnyMuxers';
 import { RATIOS, computeTimeline, drawSceneFrame } from './renderer';
 
 function hasAnyProjectAudio(project: Project): boolean {
@@ -427,6 +427,11 @@ export async function runVideoExport(params: {
         mime = isM ? 'video/mp4' : 'video/webm';
         ext = isM ? 'mp4' : 'webm';
         const hasMuxAudio = Boolean(mixed && aCfg);
+        // Stream straight to the user's chosen file when supported (keeps
+        // large renders out of memory); otherwise the in-memory blob path.
+        const suggested = `${(project.meta.title || 'videen').replace(/[^\w-]+/g, '_')}.${ext}`;
+        const writable = canStreamToDisk() ? await pickSaveWritable(suggested) : null;
+        if (writable) onNotify('Streaming your video straight to the file you picked…');
         const mux = isM
           ? new MbMP4Muxer({
               width: outW,
@@ -436,6 +441,7 @@ export async function runVideoExport(params: {
               channels: aCh,
               title: project.meta.title || undefined,
               subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
+              writable,
             })
           : new MbWebMMuxer({
               width: outW,
@@ -446,6 +452,7 @@ export async function runVideoExport(params: {
               channels: aCh,
               title: project.meta.title || undefined,
               subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
+              writable,
             });
         if (mixed && !aCfg) onNotify(`${ext.toUpperCase()} audio encoder unavailable; exporting silent`);
 
@@ -541,7 +548,14 @@ export async function runVideoExport(params: {
         vEnc.close();
         vEnc = null;
         if (eEnc) throw eEnc;
-        blob = await mux.finalizeBlob();
+        const finished = await mux.finalizeBlob();
+        if (finished) {
+          blob = finished;
+        } else {
+          // Streamed straight to the chosen file — no in-memory copy exists.
+          onNotify('Saved straight to your file — no download needed.');
+          blob = new Blob([], { type: mime });
+        }
       } catch (encErr: unknown) {
         try {
           if (vEnc && vEnc.state !== 'closed') vEnc.close();
@@ -943,7 +957,10 @@ export async function renderSegmentPreview(params: {
         vEnc.close();
         vEnc = null;
         if (eEnc) throw eEnc;
-        blob = await mux.finalizeBlob();
+        const finished = await mux.finalizeBlob();
+        // Segment previews never stream to disk (no picker mid-chat), so a
+        // null here just means "streamed" — treat as no preview blob.
+        blob = finished;
       } catch {
         try {
           if (vEnc && vEnc.state !== 'closed') vEnc.close();

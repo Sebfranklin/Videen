@@ -11,11 +11,43 @@ import {
   EncodedVideoPacketSource,
   Mp4OutputFormat,
   Output,
+  StreamTarget,
   TextSubtitleSource,
   WebMOutputFormat,
   type AudioCodec,
   type VideoCodec,
 } from 'mediabunny';
+
+interface SaveFilePickerWindow {
+  showSaveFilePicker?: (opts?: {
+    suggestedName?: string;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<FileSystemFileHandle>;
+}
+
+/** True when the browser can stream the finished file straight to disk. */
+export function canStreamToDisk(): boolean {
+  return typeof window !== 'undefined' && Boolean((window as unknown as SaveFilePickerWindow).showSaveFilePicker);
+}
+
+/** Ask the user where to save; returns a writable stream or null (blob fallback). */
+export async function pickSaveWritable(suggestedName: string): Promise<FileSystemWritableFileStream | null> {
+  const w = window as unknown as SaveFilePickerWindow;
+  if (!w.showSaveFilePicker) return null;
+  try {
+    const handle = await w.showSaveFilePicker({
+      suggestedName,
+      types: [{ description: 'Video', accept: { 'video/mp4': ['.mp4'], 'video/webm': ['.webm'] } }],
+    });
+    return await handle.createWritable();
+  } catch {
+    return null; // user cancelled or picker unavailable -> blob path
+  }
+}
+
+export function streamTargetFor(writable: FileSystemWritableFileStream) {
+  return new StreamTarget(writable as unknown as WritableStream);
+}
 
 const toSec = (us: number) => Math.max(0, us) / 1e6;
 
@@ -43,6 +75,7 @@ export class MbMP4Muxer {
     channels = 2,
     title,
     subtitlesVtt,
+    writable,
   }: {
     width: number;
     height: number;
@@ -51,6 +84,7 @@ export class MbMP4Muxer {
     channels?: number;
     title?: string;
     subtitlesVtt?: string;
+    writable?: FileSystemWritableFileStream | null;
   }) {
     this.width = Math.max(2, (width | 0) & ~1);
     this.height = Math.max(2, (height | 0) & ~1);
@@ -58,7 +92,10 @@ export class MbMP4Muxer {
     this.sampleRate = sampleRate || 48000;
     this.channels = channels || 2;
 
-    this.output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
+    this.output = new Output({
+      format: new Mp4OutputFormat(),
+      target: writable ? streamTargetFor(writable) : new BufferTarget(),
+    });
     if (title) this.output.setMetadataTags({ title });
     this.video = new EncodedVideoPacketSource('avc' as VideoCodec);
     this.output.addVideoTrack(this.video);
@@ -126,10 +163,16 @@ export class MbMP4Muxer {
     void this.audio.add(packet, this.audioMeta).catch(() => {});
   }
 
-  async finalizeBlob(): Promise<Blob> {
+  /** True when this muxer streamed straight to a file instead of memory. */
+  get streamedToDisk(): boolean {
+    return this.output.target instanceof StreamTarget;
+  }
+
+  async finalizeBlob(): Promise<Blob | null> {
     this.video.close();
     this.audio?.close();
     await this.output.finalize();
+    if (this.streamedToDisk) return null;
     const buf = (this.output.target as BufferTarget).buffer;
     if (!buf) throw new Error('Mediabunny produced no output');
     return new Blob([buf], { type: 'video/mp4' });
@@ -166,6 +209,7 @@ export class MbWebMMuxer {
     channels = 2,
     title,
     subtitlesVtt,
+    writable,
   }: {
     width: number;
     height: number;
@@ -175,6 +219,7 @@ export class MbWebMMuxer {
     channels?: number;
     title?: string;
     subtitlesVtt?: string;
+    writable?: FileSystemWritableFileStream | null;
   }) {
     this.width = Math.max(2, (width | 0) & ~1);
     this.height = Math.max(2, (height | 0) & ~1);
@@ -183,7 +228,10 @@ export class MbWebMMuxer {
     this.channels = channels || 2;
     this.videoCodec = (vCodec === 'V_VP9' ? 'vp9' : 'vp8') as VideoCodec;
 
-    this.output = new Output({ format: new WebMOutputFormat(), target: new BufferTarget() });
+    this.output = new Output({
+      format: new WebMOutputFormat(),
+      target: writable ? streamTargetFor(writable) : new BufferTarget(),
+    });
     if (title) this.output.setMetadataTags({ title });
     this.video = new EncodedVideoPacketSource(this.videoCodec);
     this.output.addVideoTrack(this.video);
@@ -248,10 +296,16 @@ export class MbWebMMuxer {
     void this.audio.add(packet, this.audioMeta).catch(() => {});
   }
 
-  async finalizeBlob(): Promise<Blob> {
+  /** True when this muxer streamed straight to a file instead of memory. */
+  get streamedToDisk(): boolean {
+    return this.output.target instanceof StreamTarget;
+  }
+
+  async finalizeBlob(): Promise<Blob | null> {
     this.video.close();
     this.audio?.close();
     await this.output.finalize();
+    if (this.streamedToDisk) return null;
     const buf = (this.output.target as BufferTarget).buffer;
     if (!buf) throw new Error('Mediabunny produced no output');
     return new Blob([buf], { type: 'video/webm' });
