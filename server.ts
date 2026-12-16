@@ -35,16 +35,69 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '6mb' }));
 
+  // SSRF guard: a caller-supplied provider base must never reach loopback,
+  // RFC1918, link-local/metadata, or *.internal hosts. Local dev endpoints
+  // (Ollama etc.) stay available only behind ALLOW_LOCAL_PROVIDERS=1.
+  const isPrivateHost = (hostRaw: string): boolean => {
+    const host = hostRaw.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local') ||
+      host === 'metadata.google.internal'
+    )
+      return true;
+    const m4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (m4) {
+      const [a, b] = [Number(m4[1]), Number(m4[2])];
+      return (
+        a === 127 ||
+        a === 10 ||
+        a === 0 ||
+        (a === 192 && b === 168) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 169 && b === 254) ||
+        (a === 100 && b >= 64 && b <= 127)
+      );
+    }
+    if (host.includes(':')) {
+      const h = host.split('%')[0];
+      return (
+        h === '::1' ||
+        h === '::' ||
+        h.startsWith('fe8') ||
+        h.startsWith('fe9') ||
+        h.startsWith('fea') ||
+        h.startsWith('feb') ||
+        h.startsWith('fc') ||
+        h.startsWith('fd')
+      );
+    }
+    return false;
+  };
+
+  const assertProviderHostAllowed = (parsed: URL): void => {
+    const allowLocal = process.env.ALLOW_LOCAL_PROVIDERS === '1';
+    if (isPrivateHost(parsed.hostname) && !allowLocal) {
+      throw new Error('Provider base URL must be a public https endpoint.');
+    }
+    if (parsed.protocol !== 'https:' && !allowLocal) {
+      throw new Error('Provider base URL must use https.');
+    }
+  };
+
   const normalizeOpenAiBase = (rawUrl: string): string => {
     let clean = String(rawUrl || '').trim();
     if (!clean) throw new Error('Base URL is required.');
     if (!/^https?:\/\//i.test(clean)) {
-      clean = (/^(localhost|127\.|192\.168\.|10\.)/.test(clean) ? 'http://' : 'https://') + clean;
+      clean = 'https://' + clean;
     }
     const parsed = new URL(clean);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new Error('Base URL must use http or https.');
     }
+    assertProviderHostAllowed(parsed);
     return parsed.toString().replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
   };
 
@@ -59,19 +112,30 @@ async function startServer() {
 
   type ChatMessage = { role: string; content: unknown };
 
+  type ChatOut =
+    | { ok: true; status: 200; text: string; error: '' }
+    | { ok: false; status: number; text: ''; error: string }
+    | { ok: true; status: 200; text: undefined; error: ''; streamBody: any };
+
   const chatOpenAiCompatible = async (
     baseUrl: string,
     apiKey: string,
     model: string,
-    messages: ChatMessage[]
-  ): Promise<{ ok: boolean; status: number; text: string; error: string }> => {
+    messages: ChatMessage[],
+    stream = false
+  ): Promise<ChatOut> => {
     const cleanBase = normalizeOpenAiBase(baseUrl);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'User-Agent': 'Videen-Studio/1.0',
     };
     if (apiKey && apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
-    const payloadBody = JSON.stringify({ model: model.trim(), messages, temperature: 0.25 });
+    const payloadBody = JSON.stringify({
+      model: model.trim(),
+      messages,
+      temperature: 0.25,
+      ...(stream ? { stream: true } : {}),
+    });
 
     const sendChat = async (base: string) => {
       const ctrl = new AbortController();
@@ -83,6 +147,9 @@ async function startServer() {
           body: payloadBody,
           signal: ctrl.signal,
         });
+        if (stream && upstream.ok && upstream.body) {
+          return { upstream, rawText: '', data: {} as Record<string, unknown>, aborted: false };
+        }
         const rawText = await upstream.text();
         let data: Record<string, unknown> = {};
         try {
@@ -126,6 +193,10 @@ async function startServer() {
       };
     }
 
+    if (stream && chatRes.upstream.body) {
+      return { ok: true, status: 200, text: undefined, error: '', streamBody: chatRes.upstream.body };
+    }
+
     const data = chatRes.data as {
       choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
     };
@@ -134,22 +205,19 @@ async function startServer() {
       typeof content === 'string'
         ? content
         : Array.isArray(content)
-        ? content.map((part) => part?.text || '').join('\n')
-        : '';
+          ? content.map((part) => part?.text || '').join('\n')
+          : '';
     return { ok: true, status: 200, text, error: '' };
   };
 
-  const extractProviderError = (json: Record<string, unknown>, rawText: string, status: number): string => {
-    const errVal = json?.error;
-    if (typeof errVal === 'string' && errVal.trim()) return errVal.trim();
-    if (errVal && typeof errVal === 'object') {
-      const msg = (errVal as { message?: unknown }).message;
-      if (typeof msg === 'string' && msg.trim()) return msg.trim();
-    }
-    if (typeof json?.detail === 'string' && json.detail.trim()) return json.detail.trim();
-    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
-    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-    return snippet || `Provider returned HTTP ${status}`;
+  // Never echo upstream bodies to clients: they turn blind SSRF into a
+  // readable oracle. Status-only messages; detail stays in server logs.
+  const extractProviderError = (_json: Record<string, unknown>, _rawText: string, status: number): string => {
+    if (status === 402) return '402 Payment Required — check credits or pick another model.';
+    if (status === 401 || status === 403) return 'Provider refused the API key (check the key).';
+    if (status === 404) return 'Provider endpoint or model not found (404).';
+    if (status === 429) return 'Provider rate limit (429) — wait a moment and retry.';
+    return `Provider returned HTTP ${status}`;
   };
 
   const extractModelIds = (json: unknown): string[] => {
@@ -257,32 +325,59 @@ async function startServer() {
 
   app.post('/api/ai', async (req, res) => {
     try {
-      const { prompt, imageDataUrl, systemInstruction, customProvider } = (req.body || {}) as {
+      const { prompt, messages: incomingRaw, imageDataUrl, systemInstruction, customProvider, stream } = (req.body || {}) as {
         prompt?: string;
+        messages?: ChatMessage[];
         imageDataUrl?: string | null;
         systemInstruction?: string;
+        stream?: boolean;
         customProvider?: { baseUrl?: string; apiKey?: string; model?: string } | null;
       };
 
-      if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      const wantStream = stream === true;
+      const incoming: ChatMessage[] = Array.isArray(incomingRaw)
+        ? incomingRaw.filter((m) => m && typeof m.role === 'string')
+        : [];
+      const lastUser = [...incoming].reverse().find((m) => m.role === 'user');
+      const lastUserText = typeof lastUser?.content === 'string' ? lastUser.content.trim() : '';
+      const effectivePrompt =
+        typeof prompt === 'string' && prompt.trim() ? prompt.trim() : lastUserText;
+
+      if (!effectivePrompt && !incoming.length) {
         res.status(400).json({ error: 'Prompt is required.' });
         return;
       }
 
-      const messages: ChatMessage[] = [];
-      if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
-        messages.push({ role: 'system', content: systemInstruction.trim() });
-      }
-      if (typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
-        messages.push({
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: imageDataUrl } },
-          ],
+      let messages: ChatMessage[];
+      if (incoming.length) {
+        messages = incoming.map((m) => {
+          if (m.role === 'user' && m === lastUser && typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
+            return {
+              role: 'user',
+              content: [
+                { type: 'text', text: effectivePrompt },
+                { type: 'image_url', image_url: { url: imageDataUrl } },
+              ],
+            };
+          }
+          return m;
         });
       } else {
-        messages.push({ role: 'user', content: prompt });
+        messages = [];
+        if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
+          messages.push({ role: 'system', content: systemInstruction.trim() });
+        }
+        if (typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
+          messages.push({
+            role: 'user',
+            content: [
+              { type: 'text', text: effectivePrompt },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          });
+        } else {
+          messages.push({ role: 'user', content: effectivePrompt });
+        }
       }
 
       let provider:
@@ -290,7 +385,13 @@ async function startServer() {
         | undefined;
 
       if (customProvider?.baseUrl && customProvider?.model) {
-        const base = normalizeOpenAiBase(customProvider.baseUrl);
+        let base: string;
+        try {
+          base = normalizeOpenAiBase(customProvider.baseUrl);
+        } catch (e) {
+          res.status(400).json({ error: e instanceof Error ? e.message : 'Invalid provider base URL.' });
+          return;
+        }
         const userKey = (customProvider.apiKey || '').trim();
         const key = userKey || (isTokenHarborBase(base) ? TOKENHARBOR_API_KEY : '');
         provider = { base, key, model: customProvider.model.trim(), isServerDefault: false };
@@ -304,7 +405,25 @@ async function startServer() {
       }
 
       if (provider && provider.key) {
-        const out = await chatOpenAiCompatible(provider.base, provider.key, provider.model, messages);
+        const out = await chatOpenAiCompatible(provider.base, provider.key, provider.model, messages, wantStream);
+        if (out.ok && 'streamBody' in out && out.streamBody) {
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+          const reader = out.streamBody.getReader();
+          const pump = async () => {
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                res.write(value);
+              }
+            } catch {}
+            res.end();
+          };
+          pump();
+          return;
+        }
         if (out.ok) {
           res.json({ text: out.text });
           return;
@@ -342,13 +461,56 @@ async function startServer() {
         ? {
             parts: [
               { inlineData: { mimeType: 'image/jpeg', data: b64 } },
-              { text: prompt },
+              { text: effectivePrompt },
             ],
           }
-        : prompt;
+        : effectivePrompt;
+
+      const geminiModel = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+
+      if (wantStream) {
+        const gemContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
+        for (const m of messages) {
+          if (m.role === 'system') continue;
+          const txt = typeof m.content === 'string' ? m.content : '';
+          if (!txt) continue;
+          gemContents.push({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: txt }],
+          });
+        }
+        if (!gemContents.length) {
+          gemContents.push({ role: 'user', parts: [{ text: effectivePrompt }] });
+        }
+        const streamRes = await ai.models.generateContentStream({
+          model: geminiModel,
+          contents: gemContents,
+          config: {
+            ...(typeof systemInstruction === 'string' && systemInstruction.trim()
+              ? { systemInstruction: systemInstruction.trim() }
+              : {}),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          },
+        });
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        for await (const chunk of streamRes) {
+          const txt = chunk.text || '';
+          if (txt) {
+            const payload = JSON.stringify({
+              choices: [{ delta: { content: txt } }],
+            });
+            res.write(`data: ${payload}\n\n`);
+          }
+        }
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: geminiModel,
         contents,
         config: {
           ...(typeof systemInstruction === 'string' && systemInstruction.trim()

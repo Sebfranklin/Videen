@@ -283,6 +283,9 @@ export function scheduleLiveAudio(
   const ctx = getAudioCtx();
   if (ctx.state === 'suspended') ctx.resume();
   const now = ctx.currentTime;
+  const master = ctx.createGain();
+  master.gain.value = Math.max(0, Math.min(8, project.audio.masterGain ?? 1));
+  master.connect(ctx.destination);
 
   const v = project.audio.voice;
   const vb = v ? audioBufferCache.get(v.asset) : null;
@@ -302,7 +305,7 @@ export function scheduleLiveAudio(
       const g = ctx.createGain();
       scheduleFadeGain(g.gain, w.vol, when, localStart, w.tlDur, w.fadeIn, w.fadeOut);
 
-      s.connect(g).connect(ctx.destination);
+      s.connect(g).connect(master);
       s.start(when, srcOffset);
       s.stop(when + playTlDur);
       activeAudioNodes.push(s);
@@ -352,7 +355,7 @@ export function scheduleLiveAudio(
         duckGain.gain.value = 1;
       }
 
-      s.connect(fadeGain).connect(duckGain).connect(ctx.destination);
+      s.connect(fadeGain).connect(duckGain).connect(master);
       s.start(when, srcOffset);
       s.stop(when + playTlDur);
       activeAudioNodes.push(s);
@@ -390,7 +393,7 @@ export function scheduleLiveAudio(
         sp.track.audioFadeIn ?? 0,
         sp.track.audioFadeOut ?? 0
       );
-      s.connect(g).connect(ctx.destination);
+      s.connect(g).connect(master);
       s.start(when, srcOffset);
       s.stop(when + Math.min(playTlDur, (cb.duration - srcOffset) / speed));
       activeAudioNodes.push(s);
@@ -420,6 +423,9 @@ export async function mixProjectAudioOffline(
 
   const sr = 48000;
   const off = new OfflineAudioContext(2, Math.max(sr, Math.ceil(total * sr)), sr);
+  const master = off.createGain();
+  master.gain.value = Math.max(0, Math.min(8, project.audio.masterGain ?? 1));
+  master.connect(off.destination);
 
   if (vb && v) {
     const w = resolveVoiceWindow(v, vb.duration);
@@ -431,7 +437,7 @@ export async function mixProjectAudioOffline(
       s.playbackRate.value = w.speed;
       const g = off.createGain();
       scheduleFadeGain(g.gain, w.vol, w.offset, 0, w.tlDur, w.fadeIn, w.fadeOut);
-      s.connect(g).connect(off.destination);
+      s.connect(g).connect(master);
       s.start(w.offset, w.inSec);
       s.stop(w.offset + playTlDur);
     }
@@ -471,7 +477,7 @@ export async function mixProjectAudioOffline(
         duckGain.gain.setValueAtTime(1, bw.offset);
       }
 
-      s.connect(fadeGain).connect(duckGain).connect(off.destination);
+      s.connect(fadeGain).connect(duckGain).connect(master);
       s.start(bw.offset, bw.inSec);
       s.stop(bw.offset + playTlDur);
     }
@@ -502,7 +508,7 @@ export async function mixProjectAudioOffline(
         sp.track.audioFadeIn ?? 0,
         sp.track.audioFadeOut ?? 0
       );
-      s.connect(g).connect(off.destination);
+      s.connect(g).connect(master);
       s.start(sp.start, inSec);
       s.stop(sp.start + Math.min(sp.dur, (cb.duration - inSec) / speed));
     }

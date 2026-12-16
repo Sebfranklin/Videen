@@ -213,7 +213,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Full screen preview"
             data-help-title="Full Screen Preview"
             data-help-desc="Expands the video player across your entire screen so you can watch it clearly."
-            className="absolute bottom-2 right-2.5 z-20 w-8 h-8 rounded-lg bg-zinc-900/75 hover:bg-zinc-800 border border-white/15 text-white/90 hover:text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+            className="absolute bottom-2 right-2.5 z-20 w-11 h-11 rounded-lg bg-zinc-900/75 hover:bg-zinc-800 border border-white/15 text-white/90 hover:text-white flex items-center justify-center backdrop-blur-sm transition-colors"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -307,7 +307,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label={playing ? 'Pause video' : 'Play video'}
             data-help-title={playing ? 'Pause Video' : 'Play Video'}
             data-help-desc="Plays or pauses your video preview with sound."
-            className="w-8 h-8 rounded-lg bg-white hover:bg-zinc-200 active:scale-95 text-zinc-950 flex items-center justify-center transition-all shrink-0 shadow"
+            className="w-11 h-11 rounded-lg bg-white hover:bg-zinc-200 active:scale-95 text-zinc-950 flex items-center justify-center transition-all shrink-0 shadow"
           >
             {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>

@@ -104,17 +104,23 @@ export const DEFAULT_TRANS_VAULT: Record<string, CustomTransDef> = {
   },
 };
 
-const FX_WORKER_SRC = `const fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,BroadcastChannel=undefined,importScripts=undefined,navigator=undefined;const C=new Map();let cv=null,cx=null;const mkR=sd=>{let s=(sd>>>0)||123456789;return()=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};};const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,p)=>a+(b-a)*p;self.onmessage=e=>{const{jobId,width,height,t,localT,progress,frame,seed,params,fxId,code}=e.data;try{if(typeof OffscreenCanvas==='undefined')throw new Error('No OffscreenCanvas');if(!cv||cv.width!==width||cv.height!==height){cv=new OffscreenCanvas(width,height);cx=cv.getContext('2d');}cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,width,height);let fn=C.get(fxId);if(!fn||fn._s!==code){fn=new Function('ctx','state','with(state){'+code+'}');fn._s=code;C.set(fxId,fn);}fn(cx,{width,height,t,localT,progress,frame:frame||0,seed,params:params||{},rand:mkR(seed),clamp,lerp});const bmp=cv.transferToImageBitmap();self.postMessage({jobId,bmp},[bmp]);}catch(err){self.postMessage({jobId,error:err?.message||String(err)});}};`;
+const FX_WORKER_SRC = `const fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined,EventSource=undefined,indexedDB=undefined,caches=undefined,BroadcastChannel=undefined,importScripts=undefined,navigator=undefined;for(const k of ['fetch','XMLHttpRequest','WebSocket','EventSource','indexedDB','caches','BroadcastChannel','importScripts','navigator','location','indexedDB'])try{Object.defineProperty(self,k,{value:undefined,configurable:false,writable:false})}catch{}const C=new Map();let cv=null,cx=null;const mkR=sd=>{let s=(sd>>>0)||123456789;return()=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};};const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,p)=>a+(b-a)*p;self.onmessage=e=>{const{jobId,width,height,t,localT,progress,frame,seed,params,fxId,code}=e.data;try{if(typeof OffscreenCanvas==='undefined')throw new Error('No OffscreenCanvas');if(!cv||cv.width!==width||cv.height!==height){cv=new OffscreenCanvas(width,height);cx=cv.getContext('2d');}cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,width,height);let fn=C.get(fxId);if(!fn||fn._s!==code){fn=new Function('ctx','state','self','globalThis','Function','eval','importScripts','postMessage','with(state){'+code+'}');fn._s=code;C.set(fxId,fn);}fn(cx,{width,height,t,localT,progress,frame:frame||0,seed,params:params||{},rand:mkR(seed),clamp,lerp},undefined,undefined,undefined,undefined,undefined,undefined);const bmp=cv.transferToImageBitmap();self.postMessage({jobId,bmp},[bmp]);}catch(err){self.postMessage({jobId,error:err?.message||String(err)});}};`;
 
 let fxWorker: Worker | null = null;
 let fxSeq = 1;
 export const disabledCustomFx = new Set<string>();
 
+const UNSAFE_FX_TOKENS =
+  /\b(window|document|localStorage|sessionStorage|indexedDB|fetch|XMLHttpRequest|WebSocket|EventSource|caches|BroadcastChannel|importScripts|navigator|eval|Function|self|globalThis|constructor|__proto__|prototype|postMessage|Worker|Blob|URL|location|parent|top|frames|opener|import)\b/;
+
 export function checkUnsafeFxCode(code: string): string | null {
-  const m = String(code || '').match(
-    /\b(window|document|localStorage|sessionStorage|indexedDB|fetch|XMLHttpRequest|WebSocket|importScripts|navigator|eval|Function)\b/
-  );
-  return m ? m[1] : null;
+  const src = String(code || '');
+  if (src.length > 20000) return 'code too long';
+  // Template-literal / string-concatenation escapes of global names.
+  if (/\[["'`](?:self|globalThis|fetch|indexedDB|constructor)["'`]\]/.test(src)) return 'computed global access';
+  const m = src.match(UNSAFE_FX_TOKENS);
+  if (m) return m[1];
+  return null;
 }
 
 export function runSandboxedFx(
@@ -137,7 +143,13 @@ export function runSandboxedFx(
   }
   if (!fxWorker) {
     try {
-      fxWorker = new Worker(URL.createObjectURL(new Blob([FX_WORKER_SRC], { type: 'text/javascript' })));
+      // data: URL gives the worker an opaque origin (no app-origin fetch or
+      // storage even if user code escapes the scope); blob fallback if blocked.
+      try {
+        fxWorker = new Worker(`data:text/javascript;charset=utf-8,${encodeURIComponent(FX_WORKER_SRC)}`);
+      } catch {
+        fxWorker = new Worker(URL.createObjectURL(new Blob([FX_WORKER_SRC], { type: 'text/javascript' })));
+      }
     } catch {
       disabledCustomFx.add(fxId);
       return Promise.resolve(null);

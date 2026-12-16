@@ -13,7 +13,15 @@ import {
 } from 'lucide-react';
 import { CaptionAnim, CaptionPreset } from '../types/studio';
 import { findCalmOverlaySpot, formatTC, parseCaptionText } from '../engine/aiBridge';
-import { transcribeAudioWithTimestamps, wordsToCaptionItems } from '../engine/whistleStt';
+import {
+  clearWhistleCache,
+  downloadWhistleModel,
+  getWhistleModelState,
+  subscribeWhistleModelState,
+  transcribeAudioWithTimestamps,
+  wordsToCaptionItems,
+  type WhistleModelState,
+} from '../engine/whistleStt';
 import { resolveBgmWindow, resolveVoiceWindow } from '../engine/audio';
 import { useStudio } from '../hooks/useStudioStore';
 import { AudioWaveformEditor } from './AudioWaveformEditor';
@@ -57,6 +65,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
     setActiveModal,
     togglePlay,
     seek,
+    cutLongPauses,
+    normalizeLoudness,
     notify,
   } = useStudio();
 
@@ -288,6 +298,29 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
 
   const st = project.captions.style;
   const [sttBusy, setSttBusy] = useState(false);
+  const [sttPct, setSttPct] = useState(0);
+  const [sttPhase, setSttPhase] = useState<'download' | 'inference'>('inference');
+  const [whistleState, setWhistleState] = useState<WhistleModelState>(() => getWhistleModelState());
+  const [whistleBusy, setWhistleBusy] = useState(false);
+
+  useEffect(() => subscribeWhistleModelState(setWhistleState), []);
+
+  const handleDownloadWhistle = async () => {
+    setWhistleBusy(true);
+    try {
+      await downloadWhistleModel();
+      notify('Whistle model cached — transcription will work offline');
+    } catch (e: unknown) {
+      notify((e as Error)?.message || 'Whistle download failed', true);
+    } finally {
+      setWhistleBusy(false);
+    }
+  };
+
+  const handleClearWhistle = () => {
+    clearWhistleCache();
+    notify('Whistle model cache cleared');
+  };
 
   const handleAutoTranscribe = async () => {
     const assetId =
@@ -300,8 +333,13 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
       return;
     }
     setSttBusy(true);
+    setSttPct(0);
+    setSttPhase(whistleState.status === 'cached' ? 'inference' : 'download');
     try {
-      const res = await transcribeAudioWithTimestamps(audioBlob);
+      const res = await transcribeAudioWithTimestamps(audioBlob, {
+        onProgress: (pct) => setSttPct(pct),
+        onPhase: (phase) => setSttPhase(phase),
+      });
       const items = res.words?.length
         ? wordsToCaptionItems(res.words, 5)
         : res.text.trim()
@@ -313,12 +351,17 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
       }
       updateProject((d) => {
         d.captions.items = items;
+        if (res.words?.length) d.captions.transcriptWords = res.words;
+        if (res.text.trim()) d.captions.transcriptText = res.text.trim();
       });
-      notify(`Transcribed ${items.length} caption${items.length === 1 ? '' : 's'} with Whistle`);
+      notify(
+        `Transcribed ${items.length} caption${items.length === 1 ? '' : 's'} with Whistle${res.words?.length ? ` (${res.words.length} timed words saved for the AI)` : ''}`
+      );
     } catch (e: unknown) {
       notify((e as Error)?.message || 'Auto-transcribe failed', true);
     } finally {
       setSttBusy(false);
+      setSttPct(0);
     }
   };
 
@@ -462,9 +505,86 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             data-help-desc="Runs lightweight on-device Whistle STT to generate timed captions."
             className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-semibold text-white whitespace-nowrap shrink-0"
           >
-            {sttBusy ? 'Transcribing…' : 'Auto-Transcribe'}
+            {sttBusy
+              ? sttPhase === 'download'
+                ? `Downloading speech model… ${sttPct * 2}%`
+                : `Transcribing… ${sttPct}%`
+              : 'Auto-Transcribe'}
           </button>
+          <button
+            type="button"
+            onClick={cutLongPauses}
+            data-help-title="Cut the Long Pauses"
+            data-help-desc="Uses the Whistle word timings to slice out silences longer than about half a second. Undo brings them back."
+            className="min-h-[34px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs font-semibold text-zinc-800 dark:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Cut the long pauses
+          </button>
+          <button
+            type="button"
+            disabled={whistleBusy || whistleState.status === 'cached'}
+            onClick={handleDownloadWhistle}
+            data-help-title="Download Whistle Model"
+            data-help-desc="Download the 16.9 MB on-device speech model once, at your pace. Transcription then works offline."
+            className="min-h-[34px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 text-xs font-semibold text-zinc-800 dark:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            {whistleBusy || whistleState.status === 'downloading'
+              ? `Downloading… ${whistleState.progress}%`
+              : whistleState.status === 'cached'
+                ? 'Whistle Cached ✓'
+                : 'Download Whistle (16.9 MB)'}
+          </button>
+          {whistleState.status === 'cached' && (
+            <button
+              type="button"
+              onClick={handleClearWhistle}
+              className="min-h-[34px] px-2.5 rounded-xl text-xs font-medium text-zinc-500 hover:text-red-500 whitespace-nowrap shrink-0"
+            >
+              Clear cache
+            </button>
+          )}
         </div>
+
+        {(project.captions.transcriptWords?.length ?? 0) > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                Transcript — tap a word to jump there
+              </span>
+              <span className="text-[11px] text-zinc-400 font-mono-tabular">
+                {project.captions.transcriptWords!.length} words
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1 p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 max-h-36 overflow-y-auto studio-scroll">
+              {project.captions.transcriptWords!.map((w, i) => {
+                const active = playhead >= w.start && playhead <= w.end;
+                const passed = playhead > w.end;
+                return (
+                  <button
+                    key={`${i}-${w.start}`}
+                    type="button"
+                    onClick={() => seek(w.start)}
+                    title={`${formatTC(w.start)} – ${formatTC(w.end)}`}
+                    className={`px-1.5 py-0.5 rounded-md text-[12px] leading-snug transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white font-semibold'
+                        : passed
+                          ? 'text-zinc-400 dark:text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                          : 'text-zinc-800 dark:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {w.word.trim()}
+                  </button>
+                );
+              })}
+            </div>
+            {project.captions.transcriptText && (
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400 px-0.5">
+                {project.captions.transcriptText}
+              </p>
+            )}
+          </div>
+        )}
 
         {tapLines.length > 0 && (
           <div className="p-2.5 rounded-xl bg-blue-600/10 border border-blue-500/30 space-y-2">
@@ -629,6 +749,24 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           <span className="text-[11px] font-mono-tabular text-zinc-500">
             Timeline {formatTC(totalDuration)} · Drag handles to trim &amp; fade
           </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void normalizeLoudness()}
+            data-help-title="Clean Audio (−14 LUFS)"
+            data-help-desc="Makes your voice and music hit −14 LUFS — the loudness TikTok/YouTube expect — without clipping. Undo resets it."
+            className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white whitespace-nowrap"
+          >
+            Clean audio (−14 LUFS)
+          </button>
+          {(project.audio.masterGain ?? 1) !== 1 && (
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              Master gain {((project.audio.masterGain ?? 1) >= 1 ? '+' : '')}
+              {(20 * Math.log10(project.audio.masterGain ?? 1)).toFixed(1)} dB applied
+            </span>
+          )}
         </div>
 
         <input

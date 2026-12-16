@@ -162,6 +162,13 @@ export interface CaptionItem {
   end: number;
 }
 
+export interface TranscriptWordItem {
+  word: string;
+  start: number;
+  end: number;
+  probability: number;
+}
+
 export interface VoiceTrack {
   asset: string;
   vol: number;
@@ -278,12 +285,17 @@ export interface Project {
   audio: {
     voice: VoiceTrack | null;
     bgm: BgmTrack | null;
+    /** Master output gain from one-tap loudness normalize (default 1 = unity). */
+    masterGain?: number;
   };
   tracks: Track[];
   overlays: OverlayItem[];
   captions: {
     style: CaptionStyle;
     items: CaptionItem[];
+    /** Word-level transcript cache from the last Whistle run; agents cut on exact word times. */
+    transcriptWords?: TranscriptWordItem[];
+    transcriptText?: string;
   };
   customFx: Record<string, CustomFxDef>;
   customAnims?: Record<string, CustomAnimDef>;
@@ -363,6 +375,8 @@ export interface AiProposalData {
 
 export interface AiChatEntry {
   id: string;
+  threadId?: string;
+  hasCheckpoint?: boolean;
   kind: 'me' | 'ai' | 'req' | 'res';
   text: string;
   err?: boolean;
@@ -383,6 +397,15 @@ export interface AiChatEntry {
   appliedFromProposal?: boolean;
   retryPrompt?: string;
   retryRefs?: AiReference[];
+}
+
+export interface AiChatThread {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  entryCount: number;
 }
 
 export interface SavedBlock {

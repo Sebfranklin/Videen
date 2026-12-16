@@ -38,10 +38,18 @@ import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
 
 const STARTER_PROMPTS = [
-  'Create a 3-scene motion graphics video with custom animations and bold headlines',
-  'Design a custom zoom-bounce animation and show me a sample to review first',
-  'Sharpen pacing with expoOut curves, directional transitions, and balanced audio fades',
-  'Adapt this project responsively for 16:9 widescreen without clipping overlays',
+  'Make a punchy short video from my clips with bold titles',
+  'Clean up the audio and cut out the long pauses',
+  'Add captions and a title card that matches my video',
+  'Make it vertical so it fits phones (9:16)',
+  'Show me a sample first, then I will decide',
+];
+
+const NEXT_STEPS = [
+  'Add captions',
+  'Make it vertical (9:16)',
+  'Cut the long pauses',
+  'Show me another version',
 ];
 
 export const AiStudioPanel: React.FC = () => {
@@ -53,6 +61,10 @@ export const AiStudioPanel: React.FC = () => {
     reviewBeforeApply,
     selectedTrackId,
     chatLog,
+    chatThreads,
+    activeThreadId,
+    aiStreamingText,
+    aiThinkingStep,
     aiBusy,
     activeModal,
     aiSubTab,
@@ -84,6 +96,11 @@ export const AiStudioPanel: React.FC = () => {
     dismissAiProposal,
     renderEntryVideo,
     clearChat,
+    newChat,
+    selectThread,
+    deleteThread,
+    stopAiRequest,
+    restoreToEntry,
     jumpToClipEdit,
     copyBriefText,
     copyRawText,
@@ -134,6 +151,17 @@ export const AiStudioPanel: React.FC = () => {
     if (!el || aiSubTab !== 'chat') return;
     el.scrollTop = el.scrollHeight;
   }, [chatLog.length, aiBusy, chatFullScreen, aiSubTab]);
+
+  // Mobile-first: on phones the split editor leaves the chat a cramped
+  // half-screen. Start in the full-screen chat overlay there (thumb-zone
+  // composer, full feed); exiting returns to the split editor.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640 && !chatFullScreen) {
+      setChatFullScreen(true);
+    }
+    // Mount-only: respect the user's later toggle choices.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -244,6 +272,7 @@ export const AiStudioPanel: React.FC = () => {
               setShowFxDrawer(false);
               setAiSubTab('skills');
             }}
+            aria-label={`Skills.md system prompts (${enabledSkillCount} enabled)`}
             data-help-title="Skills.md System Prompts"
             data-help-desc="Write or toggle custom markdown rules and system prompts that guide every AI edit."
             className={`pb-1 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -253,7 +282,7 @@ export const AiStudioPanel: React.FC = () => {
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>Skills.md</span>
+            <span className="hidden sm:inline">Skills.md</span>
             <span className="text-[10px] font-mono-tabular text-zinc-400">({enabledSkillCount})</span>
           </button>
 
@@ -263,6 +292,7 @@ export const AiStudioPanel: React.FC = () => {
               setShowFxDrawer(false);
               setAiSubTab('provider');
             }}
+            aria-label="AI provider and model settings"
             data-help-title="AI Provider & Model Settings"
             data-help-desc="Configure any OpenAI-compatible API key, base URL, and pick from available models."
             className={`pb-1 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -272,7 +302,7 @@ export const AiStudioPanel: React.FC = () => {
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>Provider</span>
+            <span className="hidden sm:inline">Provider</span>
             {byok.provider === 'openai' && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
             )}
@@ -314,6 +344,20 @@ export const AiStudioPanel: React.FC = () => {
               </button>
             </>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              newChat();
+              setShowFxDrawer(false);
+              setAiSubTab('chat');
+            }}
+            title="New chat"
+            aria-label="Start a new chat"
+            className="min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">New Chat</span>
+          </button>
           <button
             type="button"
             data-guide-bypass={chatFullScreen ? 'true' : undefined}
@@ -367,7 +411,7 @@ export const AiStudioPanel: React.FC = () => {
                     <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
                     <span>Provider & API Key</span>
                   </span>
-                  <span className="text-[10px] text-zinc-400">
+                  <span className="hidden sm:inline text-[10px] text-zinc-400">
                     {byok.provider === 'openai' ? 'Custom' : 'Built-in'}
                   </span>
                 </button>
@@ -1060,7 +1104,7 @@ export const AiStudioPanel: React.FC = () => {
         <>
           {/* Auto-Scan Context & Active Provider Summary Line */}
           {(project.tracks.length > 0 || byok.provider === 'openai') && (
-            <div className="pt-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
+            <div className="pt-2 hidden sm:flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
               {project.tracks.length > 0 ? (
                 <span className="whitespace-nowrap">
                   Layout check: text fits at <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
@@ -1083,16 +1127,51 @@ export const AiStudioPanel: React.FC = () => {
             </div>
           )}
 
+          {chatThreads.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-2 shrink-0" aria-label="Chat sessions">
+              {chatThreads.map((t) => {
+                const active = t.id === activeThreadId;
+                return (
+                  <span
+                    key={t.id}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold'
+                        : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectThread(t.id)}
+                      className="max-w-[160px] truncate"
+                      title={t.title}
+                    >
+                      {t.title || 'Chat'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteThread(t.id)}
+                      aria-label={`Delete chat ${t.title}`}
+                      className="text-zinc-400 hover:text-red-500 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
           {/* Open Conversational Feed — Zero Nested Div Boxes */}
           <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-5">
             {chatLog.length === 0 ? (
-              <div className={`h-full flex flex-col justify-center mx-auto px-1 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
+              <div className={`min-h-full flex flex-col justify-center mx-auto px-1 py-6 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                  Describe an edit
+                  What would you like to make?
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  Pin clips or cuts with <strong className="font-medium">@Ref</strong>, guide behavior in{' '}
-                  <strong className="font-medium">Skills.md</strong>, and watch every AI result right here.
+                  Just say it in your own words. You can tap any message on the left to restore your
+                  video to how it was before that step — nothing is ever lost.
                 </p>
 
                 <div className="mt-4 divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
@@ -1145,6 +1224,18 @@ export const AiStudioPanel: React.FC = () => {
                           <RotateCcw className="w-3 h-3" />
                           <span>Retry</span>
                         </button>
+                        {m.hasCheckpoint && (
+                          <button
+                            type="button"
+                            disabled={aiBusy}
+                            onClick={() => void restoreToEntry(m.id)}
+                            title="Put your video back exactly as it was before this message. Later steps stay listed, so you can restore forward too."
+                            className="inline-flex items-center gap-1 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 transition-colors"
+                          >
+                            <span aria-hidden="true">↩</span>
+                            <span>Restore to before this</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1298,6 +1389,21 @@ export const AiStudioPanel: React.FC = () => {
                       onDismissProposal={() => dismissAiProposal(m.id)}
                       onUndo={undo}
                     />
+                    {idx === chatLog.length - 1 && m.status === 'done' && !aiBusy && (
+                      <div className="flex flex-wrap gap-1.5 pt-1" aria-label="Suggested next steps">
+                        <span className="text-[11px] text-zinc-400 self-center">Next:</span>
+                        {NEXT_STEPS.map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => void sendAiPrompt(s)}
+                            className="px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                          >
+                            {s}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -1389,6 +1495,59 @@ export const AiStudioPanel: React.FC = () => {
 
           {/* Sleek Borderless-feel Composer */}
           <div className="pt-1 pb-2 shrink-0 space-y-1.5">
+            {aiBusy && (
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-3.5 py-3 space-y-1.5">
+                {['Reading your video', 'Planning the edit', 'Writing the changes', 'Applying to your video'].map(
+                  (step, i) => {
+                    const activeLabel = aiThinkingStep.replace(/…$/, '');
+                    const currentIdx = Math.max(
+                      0,
+                      ['Reading your video', 'Planning your edit', 'Writing the edit', 'Applying to your video'].findIndex(
+                        (s) => s.replace(/…$/, '') === activeLabel
+                      )
+                    );
+                    const done = i < currentIdx;
+                    const active = i === currentIdx;
+                    return (
+                      <div key={step} className="flex items-center gap-2 text-[12px]">
+                        <span
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 text-[10px] ${
+                            done
+                              ? 'bg-emerald-500 text-white'
+                              : active
+                                ? 'bg-blue-600 text-white animate-pulse'
+                                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          {done ? '✓' : active ? '•' : i + 1}
+                        </span>
+                        <span
+                          className={
+                            active
+                              ? 'font-medium text-zinc-900 dark:text-zinc-100'
+                              : done
+                                ? 'text-zinc-500 dark:text-zinc-400'
+                                : 'text-zinc-400 dark:text-zinc-500'
+                          }
+                        >
+                          {step}
+                        </span>
+                      </div>
+                    );
+                  }
+                )}
+                {aiStreamingText && (
+                  <details className="pt-1">
+                    <summary className="text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer">
+                      Technical details
+                    </summary>
+                    <pre className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400 max-h-24 overflow-y-auto studio-scroll whitespace-pre-wrap break-words bg-white dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2 mt-1.5">
+                      {aiStreamingText.slice(-1500)}
+                    </pre>
+                  </details>
+                )}
+              </div>
+            )}
             {attachBusy && (
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 px-1">
                 Adding to the project and telling the AI…
@@ -1450,15 +1609,26 @@ export const AiStudioPanel: React.FC = () => {
                 }
                 className="flex-1 min-h-[36px] max-h-28 py-1.5 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 resize-none focus:outline-none"
               />
-              <button
-                type="button"
-                disabled={aiBusy || !input.trim()}
-                onClick={handleSend}
-                aria-label="Send edit request"
-                className="w-8 h-8 mb-0.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-30 text-white flex items-center justify-center shrink-0 transition-opacity"
-              >
-                <ArrowUp className="w-4 h-4" />
-              </button>
+              {aiBusy ? (
+                <button
+                  type="button"
+                  onClick={stopAiRequest}
+                  aria-label="Stop AI request"
+                  className="h-8 px-3 mb-0.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!input.trim()}
+                  onClick={handleSend}
+                  aria-label="Send edit request"
+                  className="w-8 h-8 mb-0.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-30 text-white flex items-center justify-center shrink-0 transition-opacity"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             {/* Model picker + Review First Mode Toggle */}

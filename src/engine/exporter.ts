@@ -1,7 +1,8 @@
 import type { AssetMeta, CustomAnimDef, CustomFxDef, CustomTransDef, Project, Track } from '../types/studio';
 import { getAudioCtx, mixProjectAudioOffline } from './audio';
 import { idbGetAsset } from './idb';
-import { TinyMP4Muxer, TinyWebMMuxer, audioBufferToWavBlob } from './muxers';
+import { audioBufferToWavBlob } from './muxers';
+import { MbMP4Muxer, MbWebMMuxer, canStreamToDisk, pickSaveWritable } from './mediabunnyMuxers';
 import { RATIOS, computeTimeline, drawSceneFrame } from './renderer';
 
 function hasAnyProjectAudio(project: Project): boolean {
@@ -274,6 +275,26 @@ async function encodeAudioBuffer(
   }
 }
 
+const vttTime = (sec: number): string => {
+  const s = Math.max(0, sec || 0);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const secPart = s - h * 3600 - m * 60;
+  const whole = Math.floor(secPart);
+  const ms = Math.round((secPart - whole) * 1000);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return `${p2(h)}:${p2(m)}:${p2(whole)}.${String(ms).padStart(3, '0')}`;
+};
+
+/** Build a WebVTT subtitle track from caption items (embedded, players can toggle it). */
+export function captionsToVtt(items: Array<{ start: number; end: number; text: string }>): string {
+  const cues = (items || [])
+    .filter((c) => c && c.text && c.text.trim() && c.end > c.start)
+    .sort((a, b) => a.start - b.start)
+    .map((c, i) => `${i + 1}\n${vttTime(c.start)} --> ${vttTime(c.end)}\n${c.text.trim()}`);
+  return cues.length ? `WEBVTT\n\n${cues.join('\n\n')}\n` : '';
+}
+
 export async function runVideoExport(params: {
   project: Project;
   fxVault: Record<string, CustomFxDef>;
@@ -406,21 +427,32 @@ export async function runVideoExport(params: {
         mime = isM ? 'video/mp4' : 'video/webm';
         ext = isM ? 'mp4' : 'webm';
         const hasMuxAudio = Boolean(mixed && aCfg);
+        // Stream straight to the user's chosen file when supported (keeps
+        // large renders out of memory); otherwise the in-memory blob path.
+        const suggested = `${(project.meta.title || 'videen').replace(/[^\w-]+/g, '_')}.${ext}`;
+        const writable = canStreamToDisk() ? await pickSaveWritable(suggested) : null;
+        if (writable) onNotify('Streaming your video straight to the file you picked…');
         const mux = isM
-          ? new TinyMP4Muxer({
+          ? new MbMP4Muxer({
               width: outW,
               height: outH,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
+              title: project.meta.title || undefined,
+              subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
+              writable,
             })
-          : new TinyWebMMuxer({
+          : new MbWebMMuxer({
               width: outW,
               height: outH,
               vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
+              title: project.meta.title || undefined,
+              subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
+              writable,
             });
         if (mixed && !aCfg) onNotify(`${ext.toUpperCase()} audio encoder unavailable; exporting silent`);
 
@@ -516,7 +548,14 @@ export async function runVideoExport(params: {
         vEnc.close();
         vEnc = null;
         if (eEnc) throw eEnc;
-        blob = mux.finalizeBlob();
+        const finished = await mux.finalizeBlob();
+        if (finished) {
+          blob = finished;
+        } else {
+          // Streamed straight to the chosen file — no in-memory copy exists.
+          onNotify('Saved straight to your file — no download needed.');
+          blob = new Blob([], { type: mime });
+        }
       } catch (encErr: unknown) {
         try {
           if (vEnc && vEnc.state !== 'closed') vEnc.close();
@@ -807,20 +846,24 @@ export async function renderSegmentPreview(params: {
         const isM = mode === 'mp4';
         const hasMuxAudio = Boolean(segAudio && aCfg);
         const mux = isM
-          ? new TinyMP4Muxer({
+          ? new MbMP4Muxer({
               width: outW,
               height: outH,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
+              title: project.meta.title || undefined,
+              subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
             })
-          : new TinyWebMMuxer({
+          : new MbWebMMuxer({
               width: outW,
               height: outH,
               vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
+              title: project.meta.title || undefined,
+              subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
             });
 
         let eEnc: unknown = null;
@@ -914,7 +957,10 @@ export async function renderSegmentPreview(params: {
         vEnc.close();
         vEnc = null;
         if (eEnc) throw eEnc;
-        blob = mux.finalizeBlob();
+        const finished = await mux.finalizeBlob();
+        // Segment previews never stream to disk (no picker mid-chat), so a
+        // null here just means "streamed" — treat as no preview blob.
+        blob = finished;
       } catch {
         try {
           if (vEnc && vEnc.state !== 'closed') vEnc.close();
