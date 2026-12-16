@@ -285,6 +285,8 @@ export interface Project {
   audio: {
     voice: VoiceTrack | null;
     bgm: BgmTrack | null;
+    /** Master output gain from one-tap loudness normalize (default 1 = unity). */
+    masterGain?: number;
   };
   tracks: Track[];
   overlays: OverlayItem[];

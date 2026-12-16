@@ -53,10 +53,11 @@ import {
   sanitizeProject,
   scanAssetSceneNote,
 } from '../engine/aiBridge';
-import { getAudioCtx, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
+import { getAudioCtx, mixProjectAudioOffline, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
 import { decodeAudioTrack, grabFrame, probeMedia } from '../engine/mediabunnyMedia';
 import { templateById } from '../engine/templates';
 import { cutSilences, findSilenceGaps } from '../engine/silenceCut';
+import { measureLoudness, planNormalize } from '../engine/loudness';
 import {
   idbDeleteCheckpointsForEntries,
   idbGetCheckpoint,
@@ -300,6 +301,7 @@ interface StudioContextValue {
   autoPlaceCaptionsY: () => Promise<void>;
   runVisionDescribe: () => Promise<void>;
   cutLongPauses: () => void;
+  normalizeLoudness: () => Promise<void>;
 
   toggleAiRef: (item: Omit<AiReference, 'id'> & { id?: string }) => void;
   removeAiRef: (id: string) => void;
@@ -2686,6 +2688,34 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     notify(`Cut ${res.gapsRemoved} pause${res.gapsRemoved === 1 ? '' : 's'} (−${res.removedSec.toFixed(1)}s) — Undo brings them back`);
   }, [notify, replaceProject]);
 
+  const normalizeLoudness = useCallback(async () => {
+    try {
+      const cur = structuredClone(projectRef.current);
+      // Measure at unity master gain so the plan is absolute, not relative.
+      cur.audio.masterGain = 1;
+      const { spans, total } = computeTimeline(cur);
+      const mixed = await mixProjectAudioOffline(cur, spans, total, audioBufferCacheRef.current);
+      if (!mixed) {
+        notify('Add voice, music, or video sound first', true);
+        return;
+      }
+      const stats = measureLoudness(mixed);
+      const plan = planNormalize(stats, -14);
+      if (Math.abs(plan.gainDb) < 0.5) {
+        notify(`Audio is already at ${stats.integratedLufs.toFixed(1)} LUFS — nicely loud`);
+        return;
+      }
+      updateProject((d) => {
+        d.audio.masterGain = Number(plan.gain.toFixed(3));
+      });
+      notify(
+        `Cleaned audio: ${stats.integratedLufs.toFixed(1)} → ~${plan.predictedLufs} LUFS (${plan.gainDb > 0 ? '+' : ''}${plan.gainDb} dB${plan.ceilingLimited ? ', peak-limited' : ''}) — Undo resets it`
+      );
+    } catch (e: unknown) {
+      notify((e as Error)?.message || 'Loudness clean-up failed', true);
+    }
+  }, [notify, updateProject]);
+
   const autoPlaceCaptionsY = useCallback(async () => {
     await scanAllMedia(true);
     const votes: Record<number, number> = { 0.15: 0, 0.5: 0, 0.8: 0 };
@@ -4054,6 +4084,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     autoPlaceCaptionsY,
     runVisionDescribe,
     cutLongPauses,
+    normalizeLoudness,
 
     toggleAiRef,
     removeAiRef,

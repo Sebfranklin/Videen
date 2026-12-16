@@ -66,6 +66,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
     togglePlay,
     seek,
     cutLongPauses,
+    normalizeLoudness,
     notify,
   } = useStudio();
 
@@ -741,6 +742,24 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           <span className="text-[11px] font-mono-tabular text-zinc-500">
             Timeline {formatTC(totalDuration)} · Drag handles to trim &amp; fade
           </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void normalizeLoudness()}
+            data-help-title="Clean Audio (−14 LUFS)"
+            data-help-desc="Makes your voice and music hit −14 LUFS — the loudness TikTok/YouTube expect — without clipping. Undo resets it."
+            className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white whitespace-nowrap"
+          >
+            Clean audio (−14 LUFS)
+          </button>
+          {(project.audio.masterGain ?? 1) !== 1 && (
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              Master gain {((project.audio.masterGain ?? 1) >= 1 ? '+' : '')}
+              {(20 * Math.log10(project.audio.masterGain ?? 1)).toFixed(1)} dB applied
+            </span>
+          )}
         </div>
 
         <input

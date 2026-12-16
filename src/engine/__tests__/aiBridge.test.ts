@@ -5,6 +5,7 @@ import { extractStreamDelta } from '../aiBridge';
 import { captionsToVtt } from '../exporter';
 import { buildProjectZip, parseProjectZip, unzipStore, zipStore } from '../projectZip';
 import { cutSilences, findSilenceGaps } from '../silenceCut';
+import { measureLoudness, planNormalize } from '../loudness';
 
 // The stream-delta extractor lives inside aiBridge as a private helper; it is
 // exercised end-to-end by the live SSE smoke test. Here we cover the pure
@@ -154,6 +155,40 @@ test('cutSilences drops silent video and ripples captions back', () => {
   // Total timeline shrank.
   const totalAfter = res.project.tracks.reduce((n, t) => n + (t.type === 'video' ? (t.out || 0) - (t.in || 0) : t.duration || 0), 0);
   assert.ok(totalAfter < 10);
+});
+
+function fakeBuffer(samples: number[], channels = 1, sampleRate = 48000): AudioBuffer {
+  const chs: Float32Array[] = [];
+  for (let c = 0; c < channels; c++) chs.push(Float32Array.from(samples));
+  return {
+    numberOfChannels: channels,
+    sampleRate,
+    length: samples.length,
+    duration: samples.length / sampleRate,
+    getChannelData: (i: number) => chs[i],
+    copyFromChannel: () => {},
+    copyToChannel: () => {},
+  } as unknown as AudioBuffer;
+}
+
+test('measureLoudness reads a −20 dB sine near −22 LUFS with sane peak', () => {
+  const sr = 48000;
+  const samples = Array.from({ length: sr }, (_, i) => 0.1 * Math.sin((2 * Math.PI * 440 * i) / sr));
+  const stats = measureLoudness(fakeBuffer(samples));
+  assert.ok(stats.integratedLufs > -26 && stats.integratedLufs < -18, `lufs=${stats.integratedLufs}`);
+  assert.ok(stats.truePeakDb > -21 && stats.truePeakDb < -17, `peak=${stats.truePeakDb}`);
+});
+
+test('planNormalize boosts quiet audio to −14 LUFS', () => {
+  const plan = planNormalize({ integratedLufs: -30, truePeakDb: -20, rmsDb: -28 });
+  assert.ok(Math.abs(plan.predictedLufs - -14) < 0.15);
+  assert.ok(plan.gainDb > 15);
+});
+
+test('planNormalize respects the −1 dBTP ceiling', () => {
+  const plan = planNormalize({ integratedLufs: -30, truePeakDb: -2, rmsDb: -28 });
+  assert.equal(plan.ceilingLimited, true);
+  assert.ok(plan.predictedLufs < -14);
 });
 
 test('wordsToCaptionItems trims surrounding whitespace', () => {
