@@ -2328,6 +2328,8 @@ export async function scanAssetSceneNote(
 
   const N = 48; // Divisible cleanly by 6x6 spatial grid (8x8 px/cell) and 3 bands (16px/band)
   let lumFrames: Float32Array[] = [];
+  // Skin mask exists only on the still-image path (video sampler is luminance-only).
+  let skinFrames: Float32Array[] = [];
 
   if (meta.type === 'video' && videoUrl) {
     lumFrames = await sampleVideoFramesLuminance(videoUrl, meta.duration, N);
@@ -2353,10 +2355,18 @@ export async function scanAssetSceneNote(
     x.drawImage(src, 0, 0, N, N);
     const d = x.getImageData(0, 0, N, N).data;
     const L = new Float32Array(N * N);
+    const SKIN = new Float32Array(N * N);
     for (let i = 0; i < N * N; i++) {
-      L[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255;
+      const r = d[i * 4];
+      const g = d[i * 4 + 1];
+      const b = d[i * 4 + 2];
+      L[i] = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      // Skin-tone saliency from the same pixels (zero extra decode cost):
+      // faces/torsos must not read as "calm" free space for text.
+      SKIN[i] = r > 95 && g > 40 && b > 20 && r > g && r > b && r - g > 15 && Math.abs(r - b) > 15 ? 1 : 0;
     }
     lumFrames = [L];
+    skinFrames = [SKIN];
   }
 
   const frameCount = lumFrames.length;
@@ -2414,9 +2424,24 @@ export async function scanAssetSceneNote(
     bds[nm] = { lum: +(s / n).toFixed(2), busy: +(bz / n).toFixed(3) };
   });
 
+  let skinPixel: Float32Array | null = null;
+  if (skinFrames.length) {
+    const acc = new Float32Array(N * N);
+    const inv = 1 / skinFrames.length;
+    for (const f of skinFrames) {
+      for (let i = 0; i < N * N; i++) acc[i] += f[i];
+    }
+    for (let i = 0; i < N * N; i++) acc[i] *= inv;
+    skinPixel = acc;
+  }
+
+  // Luma-aware band ranking: readable contrast beat bare busy-ness (flat
+  // mid-gray scored "calm" before but neither dark nor white ink reads there).
   let best = 0;
-  nms.forEach((nm, i) => {
-    if (bds[nm].busy < bds[nms[best]].busy) best = i;
+  const bandScore = (i: number): number =>
+    bds[nms[i]].busy + 0.35 * Math.max(0, 0.2 - Math.abs(bds[nms[i]].lum - 0.5));
+  nms.forEach((_, i) => {
+    if (bandScore(i) < bandScore(best)) best = i;
   });
 
   // 6x6 spatial grid for fine freeRects + avoidRects
@@ -2430,6 +2455,7 @@ export async function scanAssetSceneNote(
     busy: number;
     calm: boolean;
     whFrac: number;
+    skinFrac: number;
   }
   const grid: GridCell[][] = [];
   for (let gy = 0; gy < G; gy++) {
@@ -2440,6 +2466,7 @@ export async function scanAssetSceneNote(
       let sumEdge = 0;
       let sumTemp = 0;
       let whCell = 0;
+      let skinCell = 0;
       let cnt = 0;
       for (let yy = gy * cellPx; yy < (gy + 1) * cellPx; yy++) {
         for (let xx = gx * cellPx; xx < (gx + 1) * cellPx; xx++) {
@@ -2450,15 +2477,19 @@ export async function scanAssetSceneNote(
           sumEdge += edgeEnergy[idx];
           sumTemp += tempDiff[idx];
           if (v > 0.78) whCell++;
+          if (skinPixel) skinCell += skinPixel[idx];
           cnt++;
         }
       }
       const lum = sumLum / cnt;
       const variance = Math.max(0, sumLum2 / cnt - lum * lum);
       const std = Math.sqrt(variance);
-      const busy = (sumEdge / cnt) * 1.1 + std * 0.75 + (sumTemp / cnt) * 1.15;
-      const calm = busy < 0.145 && std < 0.16;
-      row.push({ gx, gy, lum, std, busy, calm, whFrac: whCell / cnt });
+      const skinFrac = skinPixel ? skinCell / cnt : 0;
+      // Faces/torsos are smooth (low gradient) but must never read as calm
+      // text space: penalise by skin fraction and gate calm.
+      const busy = (sumEdge / cnt) * 1.1 + std * 0.75 + (sumTemp / cnt) * 1.15 + skinFrac * 1.2;
+      const calm = busy < 0.145 && std < 0.16 && skinFrac < 0.05;
+      row.push({ gx, gy, lum, std, busy, calm, whFrac: whCell / cnt, skinFrac });
     }
     grid.push(row);
   }
@@ -2501,8 +2532,13 @@ export async function scanAssetSceneNote(
           const centerX = Math.max(0.16, Math.min(0.84, x + w / 2));
           const centerY = Math.max(0.12, Math.min(0.86, y + h / 2));
           const rowPosWeight = gy === 1 || gy === 4 ? 1.15 : gy === 0 || gy === 5 ? 0.92 : 1.0;
+          // Contrast-awareness: flat mid-gray ties pure white today, yet
+          // neither dark nor white ink reads there. Prefer bright or dark zones.
+          const contrastFactor = 0.85 + 0.3 * Math.abs(avgLum - 0.5) * 2;
           const score = Number(
-            ((span / G) * 1.4 + Math.max(0, 0.2 - avgBusy) * 4.5 + Math.max(0, 0.18 - avgStd) * 2.0) * rowPosWeight
+            ((span / G) * 1.4 + Math.max(0, 0.2 - avgBusy) * 4.5 + Math.max(0, 0.18 - avgStd) * 2.0) *
+              rowPosWeight *
+              contrastFactor
           );
           freeRects.push({
             zone: `${rowLabels[gy]}-${colSpanName(runStart, gx - 1)}`,
@@ -2539,25 +2575,40 @@ export async function scanAssetSceneNote(
       let sLum = 0;
       let sBusy = 0;
       let sWh = 0;
+      let sSkin = 0;
       for (let dy = 0; dy < 2; dy++) {
         for (let dx = 0; dx < 2; dx++) {
           const cell = grid[r3 * 2 + dy][c3 * 2 + dx];
           sLum += cell.lum;
           sBusy += cell.busy;
           sWh += cell.whFrac;
+          sSkin += cell.skinFrac;
         }
       }
       const avgLumCell = sLum / 4;
       const avgBusyCell = sBusy / 4;
       const whFracCell = sWh / 4;
+      const skinFracCell = sSkin / 4;
       const zone = `${rowNames[r3]}-${colNames[c3]}`;
       const cx = Number(((c3 + 0.5) / 3).toFixed(2));
       const cy = Number(((r3 + 0.5) / 3).toFixed(2));
 
-      if (avgBusyCell < calmestCell.busy) {
+      if (skinFracCell <= 0.12 && avgBusyCell < calmestCell.busy) {
         calmestCell = { name: zone, busy: avgBusyCell, x: cx, y: Math.max(0.12, Math.min(0.86, cy)) };
       }
-      if (avgBusyCell < 0.13) {
+      if (skinFracCell > 0.12) {
+        // A mostly-skin zone is a person — never call it safe space, even when
+        // it is smooth. Checked FIRST so it cannot land in safeZones below.
+        subjectZones.push(zone);
+        avoidRects.push({
+          zone,
+          x: Number((c3 / 3).toFixed(2)),
+          y: Number((r3 / 3).toFixed(2)),
+          w: 0.33,
+          h: 0.33,
+          reason: 'skin-subject',
+        });
+      } else if (avgBusyCell < 0.13) {
         safeZones.push(zone);
         if (avgLumCell > 0.72 || whFracCell > 0.48) {
           cleanWhiteZones.push(zone);
