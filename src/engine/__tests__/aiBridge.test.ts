@@ -6,6 +6,7 @@ import { captionsToVtt } from '../exporter';
 import { buildProjectZip, parseProjectZip, unzipStore, zipStore } from '../projectZip';
 import { cutSilences, findSilenceGaps } from '../silenceCut';
 import { measureLoudness, planNormalize } from '../loudness';
+import { checkUnsafeFxCode } from '../sandboxFx';
 
 // The stream-delta extractor lives inside aiBridge as a private helper; it is
 // exercised end-to-end by the live SSE smoke test. Here we cover the pure
@@ -189,6 +190,15 @@ test('planNormalize respects the −1 dBTP ceiling', () => {
   const plan = planNormalize({ integratedLufs: -30, truePeakDb: -2, rmsDb: -28 });
   assert.equal(plan.ceilingLimited, true);
   assert.ok(plan.predictedLufs < -14);
+});
+
+test('checkUnsafeFxCode blocks global escapes (self/globalThis/constructor)', () => {
+  assert.equal(checkUnsafeFxCode("const g=ctx.createLinearGradient(0,0,width,height);ctx.fillStyle=g;"), null);
+  assert.equal(checkUnsafeFxCode("self['fe'+'tch']('https://x')"), 'self');
+  assert.equal(checkUnsafeFxCode("globalThis.eval('1')"), 'globalThis');
+  assert.equal(checkUnsafeFxCode("(function(){}).constructor('return 1')()"), 'constructor');
+  assert.equal(checkUnsafeFxCode("ctx['__proto__'].x=1"), '__proto__');
+  assert.equal(checkUnsafeFxCode("ctx['fetch']('x')"), 'computed global access');
 });
 
 test('wordsToCaptionItems trims surrounding whitespace', () => {
