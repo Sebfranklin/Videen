@@ -35,16 +35,69 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '6mb' }));
 
+  // SSRF guard: a caller-supplied provider base must never reach loopback,
+  // RFC1918, link-local/metadata, or *.internal hosts. Local dev endpoints
+  // (Ollama etc.) stay available only behind ALLOW_LOCAL_PROVIDERS=1.
+  const isPrivateHost = (hostRaw: string): boolean => {
+    const host = hostRaw.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local') ||
+      host === 'metadata.google.internal'
+    )
+      return true;
+    const m4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (m4) {
+      const [a, b] = [Number(m4[1]), Number(m4[2])];
+      return (
+        a === 127 ||
+        a === 10 ||
+        a === 0 ||
+        (a === 192 && b === 168) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 169 && b === 254) ||
+        (a === 100 && b >= 64 && b <= 127)
+      );
+    }
+    if (host.includes(':')) {
+      const h = host.split('%')[0];
+      return (
+        h === '::1' ||
+        h === '::' ||
+        h.startsWith('fe8') ||
+        h.startsWith('fe9') ||
+        h.startsWith('fea') ||
+        h.startsWith('feb') ||
+        h.startsWith('fc') ||
+        h.startsWith('fd')
+      );
+    }
+    return false;
+  };
+
+  const assertProviderHostAllowed = (parsed: URL): void => {
+    const allowLocal = process.env.ALLOW_LOCAL_PROVIDERS === '1';
+    if (isPrivateHost(parsed.hostname) && !allowLocal) {
+      throw new Error('Provider base URL must be a public https endpoint.');
+    }
+    if (parsed.protocol !== 'https:' && !allowLocal) {
+      throw new Error('Provider base URL must use https.');
+    }
+  };
+
   const normalizeOpenAiBase = (rawUrl: string): string => {
     let clean = String(rawUrl || '').trim();
     if (!clean) throw new Error('Base URL is required.');
     if (!/^https?:\/\//i.test(clean)) {
-      clean = (/^(localhost|127\.|192\.168\.|10\.)/.test(clean) ? 'http://' : 'https://') + clean;
+      clean = 'https://' + clean;
     }
     const parsed = new URL(clean);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new Error('Base URL must use http or https.');
     }
+    assertProviderHostAllowed(parsed);
     return parsed.toString().replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
   };
 
@@ -157,17 +210,14 @@ async function startServer() {
     return { ok: true, status: 200, text, error: '' };
   };
 
-  const extractProviderError = (json: Record<string, unknown>, rawText: string, status: number): string => {
-    const errVal = json?.error;
-    if (typeof errVal === 'string' && errVal.trim()) return errVal.trim();
-    if (errVal && typeof errVal === 'object') {
-      const msg = (errVal as { message?: unknown }).message;
-      if (typeof msg === 'string' && msg.trim()) return msg.trim();
-    }
-    if (typeof json?.detail === 'string' && json.detail.trim()) return json.detail.trim();
-    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
-    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-    return snippet || `Provider returned HTTP ${status}`;
+  // Never echo upstream bodies to clients: they turn blind SSRF into a
+  // readable oracle. Status-only messages; detail stays in server logs.
+  const extractProviderError = (_json: Record<string, unknown>, _rawText: string, status: number): string => {
+    if (status === 402) return '402 Payment Required — check credits or pick another model.';
+    if (status === 401 || status === 403) return 'Provider refused the API key (check the key).';
+    if (status === 404) return 'Provider endpoint or model not found (404).';
+    if (status === 429) return 'Provider rate limit (429) — wait a moment and retry.';
+    return `Provider returned HTTP ${status}`;
   };
 
   const extractModelIds = (json: unknown): string[] => {
@@ -335,7 +385,13 @@ async function startServer() {
         | undefined;
 
       if (customProvider?.baseUrl && customProvider?.model) {
-        const base = normalizeOpenAiBase(customProvider.baseUrl);
+        let base: string;
+        try {
+          base = normalizeOpenAiBase(customProvider.baseUrl);
+        } catch (e) {
+          res.status(400).json({ error: e instanceof Error ? e.message : 'Invalid provider base URL.' });
+          return;
+        }
         const userKey = (customProvider.apiKey || '').trim();
         const key = userKey || (isTokenHarborBase(base) ? TOKENHARBOR_API_KEY : '');
         provider = { base, key, model: customProvider.model.trim(), isServerDefault: false };

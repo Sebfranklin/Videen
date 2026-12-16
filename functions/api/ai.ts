@@ -47,15 +47,62 @@ const json = (body: unknown, status = 200): Response =>
     headers: { 'Content-Type': 'application/json' },
   });
 
+// SSRF guard (mirrors server.ts): caller-supplied provider bases must be
+// public https endpoints — never loopback/RFC1918/link-local/metadata.
+const isPrivateHost = (hostRaw: string): boolean => {
+  const host = hostRaw.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.local') ||
+    host === 'metadata.google.internal'
+  )
+    return true;
+  const m4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m4) {
+    const [a, b] = [Number(m4[1]), Number(m4[2])];
+    return (
+      a === 127 ||
+      a === 10 ||
+      a === 0 ||
+      (a === 192 && b === 168) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  if (host.includes(':')) {
+    const h = host.split('%')[0];
+    return (
+      h === '::1' ||
+      h === '::' ||
+      h.startsWith('fe8') ||
+      h.startsWith('fe9') ||
+      h.startsWith('fea') ||
+      h.startsWith('feb') ||
+      h.startsWith('fc') ||
+      h.startsWith('fd')
+    );
+  }
+  return false;
+};
+
 const normalizeOpenAiBase = (rawUrl: string): string => {
   let clean = String(rawUrl || '').trim();
   if (!clean) throw new Error('Base URL is required.');
   if (!/^https?:\/\//i.test(clean)) {
-    clean = (/^(localhost|127\.|192\.168\.|10\.)/.test(clean) ? 'http://' : 'https://') + clean;
+    clean = 'https://' + clean;
   }
   const parsed = new URL(clean);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Base URL must use http or https.');
+  }
+  if (isPrivateHost(parsed.hostname)) {
+    throw new Error('Provider base URL must be a public https endpoint.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Provider base URL must use https.');
   }
   return parsed.toString().replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
 };
@@ -69,17 +116,13 @@ const isTokenHarborBase = (baseUrl: string): boolean => {
   }
 };
 
-const extractProviderError = (data: Record<string, unknown>, rawText: string, status: number): string => {
-  const errVal = data?.error;
-  if (typeof errVal === 'string' && errVal.trim()) return errVal.trim();
-  if (errVal && typeof errVal === 'object') {
-    const msg = (errVal as { message?: unknown }).message;
-    if (typeof msg === 'string' && msg.trim()) return msg.trim();
-  }
-  if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail.trim();
-  if (typeof data?.message === 'string' && data.message.trim()) return data.message.trim();
-  const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-  return snippet || `Provider returned HTTP ${status}`;
+// Never echo upstream bodies to clients (blind-SSRF → readable oracle).
+const extractProviderError = (_data: Record<string, unknown>, _rawText: string, status: number): string => {
+  if (status === 402) return '402 Payment Required — check credits or pick another model.';
+  if (status === 401 || status === 403) return 'Provider refused the API key (check the key).';
+  if (status === 404) return 'Provider endpoint or model not found (404).';
+  if (status === 429) return 'Provider rate limit (429) — wait a moment and retry.';
+  return `Provider returned HTTP ${status}`;
 };
 
 const sseHeaders = {
@@ -370,7 +413,12 @@ export const onRequestPost = async ({ request, env }: Ctx): Promise<Response> =>
   let provider: { base: string; key: string; model: string; isServerDefault: boolean } | undefined;
 
   if (body.customProvider?.baseUrl && body.customProvider?.model) {
-    const base = normalizeOpenAiBase(body.customProvider.baseUrl);
+    let base: string;
+    try {
+      base = normalizeOpenAiBase(body.customProvider.baseUrl);
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : 'Invalid provider base URL.' }, 400);
+    }
     const userKey = (body.customProvider.apiKey || '').trim();
     provider = {
       base,

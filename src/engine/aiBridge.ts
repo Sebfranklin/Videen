@@ -981,9 +981,14 @@ export function applyAiOps(
   if (data.v === 1 && Array.isArray(data.tracks)) {
     next = Object.assign(emptyProject(), data as unknown as Project);
   } else if (Array.isArray(data.ops)) {
+    const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
     for (const op of data.ops as Array<Record<string, unknown>>) {
+      // Reserved ids would pollute plain-object maps (customFx/customAnims).
+      if (typeof op.id === 'string' && RESERVED_KEYS.has(op.id.trim())) continue;
       if (op.op === 'patch_meta' && op.patch && typeof op.patch === 'object') {
-        const patch = op.patch as Record<string, unknown>;
+        const patch = Object.fromEntries(
+          Object.entries(op.patch as Record<string, unknown>).filter(([k]) => !RESERVED_KEYS.has(k))
+        ) as Record<string, unknown>;
         const prevRatio = next.meta.ratio;
         const newRatio = patch.ratio as AspectRatio | undefined;
         Object.assign(next.meta, patch);
@@ -1038,6 +1043,7 @@ export function applyAiOps(
           tr.card = { ...(tr.card || {}), ...(patch.card as object) } as Track['card'];
         }
         Object.entries(patch).forEach(([k, v]) => {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') return; // proto-pollution guard
           if (k !== 'anim' && k !== 'transition' && k !== 'card') {
             (tr as unknown as Record<string, unknown>)[k] = v;
           }
@@ -1088,20 +1094,22 @@ export function applyAiOps(
           next.captions.style = { ...next.captions.style, ...(op.style as object) };
         }
         if (Array.isArray(op.items)) {
-          next.captions.items = op.items as CaptionItem[];
+          // Cap + reduce (never spread): an imported 100k-item array must not
+          // blow the call stack or freeze the tab.
+          next.captions.items = (op.items as CaptionItem[]).slice(0, 500);
           if (next.captions.items.length) {
             captionWindow = {
-              start: Math.min(...next.captions.items.map((c) => Number(c.start) || 0)),
-              end: Math.max(...next.captions.items.map((c) => Number(c.end) || 2)),
+              start: next.captions.items.reduce((m, c) => Math.min(m, Number(c.start) || 0), Infinity),
+              end: next.captions.items.reduce((m, c) => Math.max(m, Number(c.end) || 2), -Infinity),
             };
           }
         }
       } else if (op.op === 'set_overlays' && Array.isArray(op.items)) {
-        next.overlays = op.items as Project['overlays'];
+        next.overlays = (op.items as Project['overlays']).slice(0, 500);
         if (next.overlays.length) {
           overlayWindow = {
-            start: Math.min(...next.overlays.map((o) => Number(o.start) || 0)),
-            end: Math.max(...next.overlays.map((o) => Number(o.end) || 3)),
+            start: next.overlays.reduce((m, o) => Math.min(m, Number(o.start) || 0), Infinity),
+            end: next.overlays.reduce((m, o) => Math.max(m, Number(o.end) || 3), -Infinity),
           };
         }
       } else if (op.op === 'add_overlay' && op.item && typeof op.item === 'object') {
@@ -1111,7 +1119,12 @@ export function applyAiOps(
       } else if (op.op === 'update_overlay' && typeof op.id === 'string' && op.patch && typeof op.patch === 'object') {
         const ov = next.overlays.find((o) => o.id === op.id);
         if (ov) {
-          Object.assign(ov, op.patch);
+          const safePatch = Object.fromEntries(
+            Object.entries(op.patch as Record<string, unknown>).filter(
+              ([k]) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype'
+            )
+          );
+          Object.assign(ov, safePatch);
           overlayWindow = { start: Number(ov.start) || 0, end: Number(ov.end) || 3 };
         }
       } else if (op.op === 'delete_overlay' && typeof op.id === 'string') {
