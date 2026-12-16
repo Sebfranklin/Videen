@@ -374,6 +374,7 @@ export interface AiProposalData {
 export interface AiChatEntry {
   id: string;
   threadId?: string;
+  hasCheckpoint?: boolean;
   kind: 'me' | 'ai' | 'req' | 'res';
   text: string;
   err?: boolean;
@@ -399,6 +400,7 @@ export interface AiChatEntry {
 export interface AiChatThread {
   id: string;
   title: string;
+  projectId: string | null;
   createdAt: number;
   updatedAt: number;
   entryCount: number;
