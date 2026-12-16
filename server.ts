@@ -410,6 +410,8 @@ async function startServer() {
           }
         : effectivePrompt;
 
+      const geminiModel = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+
       if (wantStream) {
         const gemContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
         for (const m of messages) {
@@ -425,7 +427,7 @@ async function startServer() {
           gemContents.push({ role: 'user', parts: [{ text: effectivePrompt }] });
         }
         const streamRes = await ai.models.generateContentStream({
-          model: 'gemini-4-hydrogen',
+          model: geminiModel,
           contents: gemContents,
           config: {
             ...(typeof systemInstruction === 'string' && systemInstruction.trim()
@@ -452,7 +454,7 @@ async function startServer() {
       }
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: geminiModel,
         contents,
         config: {
           ...(typeof systemInstruction === 'string' && systemInstruction.trim()

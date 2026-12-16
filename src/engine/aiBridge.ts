@@ -1831,10 +1831,12 @@ export function buildCompactBrief(
       const { thumbUrl: _thumb, ...rest } = t as Track & { thumbUrl?: string };
       return rest;
     }),
-    overlays: project.overlays,
+    overlays: project.overlays.slice(0, 60),
+    overlaysOmitted: Math.max(0, project.overlays.length - 60),
     captions: {
       style: project.captions.style,
-      items: project.captions.items,
+      items: project.captions.items.slice(0, 120),
+      itemsOmitted: Math.max(0, project.captions.items.length - 120),
     },
     customFx: Object.keys(project.customFx || {}),
     customAnims: Object.keys(project.customAnims || {}),
@@ -1980,7 +1982,7 @@ export interface CallServerAIOptions {
   stream?: boolean;
 }
 
-function extractStreamDelta(obj: Record<string, unknown>): string {
+export function extractStreamDelta(obj: Record<string, unknown>): string {
   const choices = obj?.choices as Array<Record<string, unknown>> | undefined;
   const first = choices?.[0] as Record<string, unknown> | undefined;
   const delta = first?.delta as Record<string, unknown> | undefined;
