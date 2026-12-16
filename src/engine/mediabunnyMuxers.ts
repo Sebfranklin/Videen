@@ -51,6 +51,21 @@ export function streamTargetFor(writable: FileSystemWritableFileStream) {
 
 const toSec = (us: number) => Math.max(0, us) / 1e6;
 
+/**
+ * Shared failure latch: packet-add rejections are recorded (first one wins)
+ * and re-thrown at finalize, so a dropped frame can never silently produce
+ * a corrupt export that looks successful.
+ */
+class MuxFailure {
+  error: Error | null = null;
+  record(e: unknown): void {
+    if (!this.error) this.error = e instanceof Error ? e : new Error(String(e));
+  }
+  throwIfFailed(): void {
+    if (this.error) throw this.error;
+  }
+}
+
 export class MbMP4Muxer {
   width: number;
   height: number;
@@ -66,6 +81,7 @@ export class MbMP4Muxer {
   private seq = 0;
 
   private subtitles: TextSubtitleSource | null = null;
+  private failure = new MuxFailure();
 
   constructor({
     width,
@@ -109,7 +125,10 @@ export class MbMP4Muxer {
     }
     void this.output.start();
     if (this.subtitles && subtitlesVtt) {
-      void this.subtitles.add(subtitlesVtt).then(() => this.subtitles?.close()).catch(() => {});
+      void this.subtitles
+        .add(subtitlesVtt)
+        .then(() => this.subtitles?.close())
+        .catch((e) => this.failure.record(e));
     }
   }
 
@@ -133,7 +152,7 @@ export class MbMP4Muxer {
         },
       } as EncodedVideoChunkMetadata;
     }
-    void this.video.add(packet, this.videoMeta).catch(() => {});
+    void this.video.add(packet, this.videoMeta).catch((e) => this.failure.record(e));
   }
 
   addAudioSample(
@@ -160,7 +179,7 @@ export class MbMP4Muxer {
         },
       } as EncodedAudioChunkMetadata;
     }
-    void this.audio.add(packet, this.audioMeta).catch(() => {});
+    void this.audio.add(packet, this.audioMeta).catch((e) => this.failure.record(e));
   }
 
   /** True when this muxer streamed straight to a file instead of memory. */
@@ -169,9 +188,11 @@ export class MbMP4Muxer {
   }
 
   async finalizeBlob(): Promise<Blob | null> {
+    this.failure.throwIfFailed();
     this.video.close();
     this.audio?.close();
     await this.output.finalize();
+    this.failure.throwIfFailed();
     if (this.streamedToDisk) return null;
     const buf = (this.output.target as BufferTarget).buffer;
     if (!buf) throw new Error('Mediabunny produced no output');
@@ -199,6 +220,7 @@ export class MbWebMMuxer {
   private seq = 0;
 
   private subtitles: TextSubtitleSource | null = null;
+  private failure = new MuxFailure();
 
   constructor({
     width,
@@ -245,7 +267,10 @@ export class MbWebMMuxer {
     }
     void this.output.start();
     if (this.subtitles && subtitlesVtt) {
-      void this.subtitles.add(subtitlesVtt).then(() => this.subtitles?.close()).catch(() => {});
+      void this.subtitles
+        .add(subtitlesVtt)
+        .then(() => this.subtitles?.close())
+        .catch((e) => this.failure.record(e));
     }
   }
 
@@ -269,7 +294,7 @@ export class MbWebMMuxer {
         },
       } as EncodedVideoChunkMetadata;
     }
-    void this.video.add(packet, this.videoMeta).catch(() => {});
+    void this.video.add(packet, this.videoMeta).catch((e) => this.failure.record(e));
   }
 
   addAudioSample(
@@ -293,7 +318,7 @@ export class MbWebMMuxer {
         },
       } as EncodedAudioChunkMetadata;
     }
-    void this.audio.add(packet, this.audioMeta).catch(() => {});
+    void this.audio.add(packet, this.audioMeta).catch((e) => this.failure.record(e));
   }
 
   /** True when this muxer streamed straight to a file instead of memory. */
@@ -302,9 +327,11 @@ export class MbWebMMuxer {
   }
 
   async finalizeBlob(): Promise<Blob | null> {
+    this.failure.throwIfFailed();
     this.video.close();
     this.audio?.close();
     await this.output.finalize();
+    this.failure.throwIfFailed();
     if (this.streamedToDisk) return null;
     const buf = (this.output.target as BufferTarget).buffer;
     if (!buf) throw new Error('Mediabunny produced no output');
