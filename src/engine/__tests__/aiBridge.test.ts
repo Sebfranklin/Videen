@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { wordsToCaptionItems } from '../whistleStt';
 import { extractStreamDelta } from '../aiBridge';
 import { captionsToVtt } from '../exporter';
+import { buildProjectZip, parseProjectZip, unzipStore, zipStore } from '../projectZip';
 
 // The stream-delta extractor lives inside aiBridge as a private helper; it is
 // exercised end-to-end by the live SSE smoke test. Here we cover the pure
@@ -74,6 +75,34 @@ test('captionsToVtt drops empty and reversed cues', () => {
     ]),
     ''
   );
+});
+
+test('zipStore/unzipStore round-trip preserves bytes and names', () => {
+  const data = new Uint8Array([1, 2, 3, 250, 0, 99]);
+  const zip = zipStore([{ name: 'assets/a_1', data }]);
+  const back = unzipStore(zip);
+  assert.equal(back.length, 1);
+  assert.equal(back[0].name, 'assets/a_1');
+  assert.deepEqual([...back[0].data], [...data]);
+});
+
+test('buildProjectZip/parseProjectZip round-trip a project + asset', async () => {
+  const zip = await buildProjectZip(
+    { v: 1, meta: { title: 'T' } },
+    [
+      {
+        id: 'a_1',
+        meta: { id: 'a_1', type: 'video', name: 'x.mp4', mime: 'video/mp4' },
+        blob: new Blob([new Uint8Array([9, 8, 7])], { type: 'video/mp4' }),
+      },
+    ]
+  );
+  const parsed = await parseProjectZip(zip);
+  assert.equal((parsed.project as { meta: { title: string } }).meta.title, 'T');
+  assert.equal(parsed.assets.length, 1);
+  assert.equal(parsed.assets[0].id, 'a_1');
+  const bytes = new Uint8Array(await parsed.assets[0].blob.arrayBuffer());
+  assert.deepEqual([...bytes], [9, 8, 7]);
 });
 
 test('wordsToCaptionItems trims surrounding whitespace', () => {

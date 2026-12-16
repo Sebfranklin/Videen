@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
-import { Download, FileAudio, FileCode, FileJson, Image, Upload } from 'lucide-react';
+import { Archive, Download, FileAudio, FileCode, FileJson, Image, Upload } from 'lucide-react';
 import { FULL_SKILL } from '../engine/aiBridge';
+import { buildProjectZip, parseProjectZip } from '../engine/projectZip';
 import { useStudio } from '../hooks/useStudioStore';
 
 export const ExportPanel: React.FC = () => {
@@ -17,10 +18,13 @@ export const ExportPanel: React.FC = () => {
     exportPng,
     exportWav,
     applyAiJsonText,
+    assets,
+    replaceProject,
     notify,
   } = useStudio();
 
   const importJsonRef = useRef<HTMLInputElement | null>(null);
+  const importZipRef = useRef<HTMLInputElement | null>(null);
 
   const estBytes = () => {
     const hd = exportOptions.res === '1080p';
@@ -263,6 +267,89 @@ export const ExportPanel: React.FC = () => {
           >
             <Upload className="w-3.5 h-3.5 text-zinc-500" />
             <span>Restore Backup</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const used = new Set<string>();
+                for (const t of project.tracks) if (t.asset) used.add(t.asset);
+                if (project.audio.voice?.asset) used.add(project.audio.voice.asset);
+                if (project.audio.bgm?.asset) used.add(project.audio.bgm.asset);
+                const mine = assets.filter((a) => used.has(a.id));
+                const zip = await buildProjectZip(
+                  project,
+                  mine.map((a) => ({
+                    id: a.id,
+                    meta: { id: a.id, type: a.type, name: a.name, mime: a.mime, width: a.width, height: a.height, duration: a.duration, hasAudio: a.hasAudio },
+                    blob: a.blob,
+                  }))
+                );
+                downloadFile(
+                  new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }),
+                  `${(project.meta.title || 'videen').replace(/[^\w-]+/g, '_')}.zip`
+                );
+                notify(`Saved portable bundle with ${mine.length} file${mine.length === 1 ? '' : 's'}`);
+              } catch (err: unknown) {
+                notify((err as Error)?.message || 'ZIP export failed', true);
+              }
+            }}
+            data-help-title="Export Portable ZIP"
+            data-help-desc="Saves the project AND its photos/videos/music into one .zip you can move to any device."
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
+          >
+            <Archive className="w-3.5 h-3.5 text-zinc-500" />
+            <span>Export ZIP</span>
+          </button>
+
+          <input
+            ref={importZipRef}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              try {
+                const bundle = await parseProjectZip(new Uint8Array(await f.arrayBuffer()));
+                // Assets ride the same IDB the library uses; the project JSON
+                // is applied exactly like a restored backup.
+                const { idbPutAsset } = await import('../engine/idb');
+                for (const a of bundle.assets) {
+                  const m = a.meta as Record<string, unknown>;
+                  await idbPutAsset({
+                    id: a.id,
+                    type: (m.type as 'video') || 'video',
+                    name: (m.name as string) || a.id,
+                    mime: (m.mime as string) || a.blob.type || 'application/octet-stream',
+                    blob: a.blob,
+                    width: Number(m.width || 0),
+                    height: Number(m.height || 0),
+                    duration: Number(m.duration || 0),
+                    thumbUrl: '',
+                    hasAudio: Boolean(m.hasAudio),
+                  } as never);
+                }
+                if (applyAiJsonText(JSON.stringify(bundle.project))) {
+                  notify(`Imported bundle (${bundle.assets.length} files)`);
+                }
+              } catch (err: unknown) {
+                notify((err as Error)?.message || 'Invalid ZIP bundle', true);
+              }
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => importZipRef.current?.click()}
+            data-help-title="Import Portable ZIP"
+            data-help-desc="Opens a .zip bundle (project + its files) exported earlier."
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap shrink-0"
+          >
+            <Archive className="w-3.5 h-3.5 text-zinc-500" />
+            <span>Import ZIP</span>
           </button>
 
           <button
