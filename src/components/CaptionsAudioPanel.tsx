@@ -537,6 +537,47 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           )}
         </div>
 
+        {(project.captions.transcriptWords?.length ?? 0) > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                Transcript — tap a word to jump there
+              </span>
+              <span className="text-[11px] text-zinc-400 font-mono-tabular">
+                {project.captions.transcriptWords!.length} words
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1 p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 max-h-36 overflow-y-auto studio-scroll">
+              {project.captions.transcriptWords!.map((w, i) => {
+                const active = playhead >= w.start && playhead <= w.end;
+                const passed = playhead > w.end;
+                return (
+                  <button
+                    key={`${i}-${w.start}`}
+                    type="button"
+                    onClick={() => seek(w.start)}
+                    title={`${formatTC(w.start)} – ${formatTC(w.end)}`}
+                    className={`px-1.5 py-0.5 rounded-md text-[12px] leading-snug transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white font-semibold'
+                        : passed
+                          ? 'text-zinc-400 dark:text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                          : 'text-zinc-800 dark:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {w.word.trim()}
+                  </button>
+                );
+              })}
+            </div>
+            {project.captions.transcriptText && (
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400 px-0.5">
+                {project.captions.transcriptText}
+              </p>
+            )}
+          </div>
+        )}
+
         {tapLines.length > 0 && (
           <div className="p-2.5 rounded-xl bg-blue-600/10 border border-blue-500/30 space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold">
