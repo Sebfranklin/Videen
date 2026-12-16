@@ -281,7 +281,7 @@ export const AiStudioPanel: React.FC = () => {
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>Skills.md</span>
+            <span className="hidden sm:inline">Skills.md</span>
             <span className="text-[10px] font-mono-tabular text-zinc-400">({enabledSkillCount})</span>
           </button>
 
@@ -300,7 +300,7 @@ export const AiStudioPanel: React.FC = () => {
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>Provider</span>
+            <span className="hidden sm:inline">Provider</span>
             {byok.provider === 'openai' && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
             )}
@@ -409,7 +409,7 @@ export const AiStudioPanel: React.FC = () => {
                     <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
                     <span>Provider & API Key</span>
                   </span>
-                  <span className="text-[10px] text-zinc-400">
+                  <span className="hidden sm:inline text-[10px] text-zinc-400">
                     {byok.provider === 'openai' ? 'Custom' : 'Built-in'}
                   </span>
                 </button>
