@@ -55,6 +55,7 @@ import {
 } from '../engine/aiBridge';
 import { getAudioCtx, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
 import { decodeAudioTrack, grabFrame, probeMedia } from '../engine/mediabunnyMedia';
+import { templateById } from '../engine/templates';
 import {
   idbDeleteCheckpointsForEntries,
   idbGetCheckpoint,
@@ -251,6 +252,7 @@ interface StudioContextValue {
     opts?: { title?: string; replaceHistory?: boolean }
   ) => string;
   createBlankProjectAndEdit: (opts?: { replaceHistory?: boolean }) => string;
+  createFromTemplate: (templateId: string) => string;
   appendAssetsToActiveProject: (selected: AssetMeta[], closePickerViaBack?: boolean) => void;
   renameProjectById: (id: string, title: string) => void;
   duplicateProjectById: (id: string) => void;
@@ -1959,6 +1961,63 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     },
     [createProjectFromAssets]
+  );
+
+  const createFromTemplate = useCallback(
+    (templateId: string): string => {
+      const tpl = templateById(templateId);
+      if (!tpl) return createBlankProjectAndEdit();
+      if (playingRef.current) togglePlay(false);
+      flushActiveProject();
+      const id = 'proj_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+      const built = sanitizeProject(tpl.build(), assetMetaMapRef.current).project;
+      activeProjectIdRef.current = id;
+      setActiveProjectId(id);
+      projectRef.current = built;
+      setProject(built);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setUndoStack([]);
+      setRedoStack([]);
+      playheadRef.current = 0;
+      setPlayhead(0);
+      const rec: SavedProjectRecord = {
+        id,
+        title: built.meta.title || tpl.name,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        duration: Number(computeTimeline(built).total.toFixed(2)),
+        clipCount: built.tracks.length,
+        ratio: built.meta.ratio,
+        project: built,
+      };
+      const next = [rec, ...savedProjectsRef.current];
+      savedProjectsRef.current = next;
+      setSavedProjects(next);
+      writeSavedProjectsLS(next);
+      // Fresh project = fresh chat session scope.
+      activeThreadIdRef.current = null;
+      setActiveThreadId(null);
+      setChatLog([]);
+      try {
+        localStorage.removeItem(LS.ACTIVE_THREAD);
+      } catch {}
+      commitNav({
+        layer: 'screen',
+        screen: 'editor',
+        pickerMode: 'new',
+        projectId: id,
+        editorPanel: 'timeline',
+        selectedTrackId: built.tracks[0]?.id || null,
+        inspectorOpen: false,
+        focusMode: false,
+        chatFullScreen: false,
+        activeModal: null,
+      });
+      notify(`Started from “${tpl.name}” — make it yours`);
+      return id;
+    },
+    [commitNav, createBlankProjectAndEdit, flushActiveProject, notify, setChatLog, togglePlay, writeSavedProjectsLS]
   );
 
   // Undo & project mutations
@@ -3938,6 +3997,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     createProjectFromAssets,
     createBlankProjectAndEdit,
+    createFromTemplate,
     appendAssetsToActiveProject,
     renameProjectById,
     duplicateProjectById,

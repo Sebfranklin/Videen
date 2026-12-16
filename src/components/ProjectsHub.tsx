@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { formatTC, useStudio } from '../hooks/useStudioStore';
 import { SavedProjectRecord } from '../types/studio';
+import { VIDEO_TEMPLATES } from '../engine/templates';
 
 function formatRelativeDate(ts: number): string {
   const d = new Date(ts);
@@ -54,6 +55,7 @@ export const ProjectsHub: React.FC = () => {
     openPicker,
     openProjectById,
     createBlankProjectAndEdit,
+    createFromTemplate,
     createProjectFromAssets,
     handleUploadedFiles,
     renameProjectById,
@@ -338,6 +340,31 @@ export const ProjectsHub: React.FC = () => {
               <span className="text-xs font-semibold leading-tight">Blank Canvas</span>
             </button>
           </div>
+
+          {/* Templates: one tap starts a ready-to-edit project */}
+          <section aria-label="Templates" className="space-y-2">
+            <div className="flex items-center justify-between px-0.5">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Start from a template</h2>
+              <span className="text-[11px] text-zinc-400">Free · fully editable</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {VIDEO_TEMPLATES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => createFromTemplate(t.id)}
+                  className="text-left p-3 rounded-2xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] transition-all"
+                >
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-blue-500">{t.category}</div>
+                  <div className="mt-0.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-tight">{t.name}</div>
+                  <div className="mt-1 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">{t.blurb}</div>
+                  <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                    Use template <ArrowRight className="w-3 h-3" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
 
           {/* Clean Underline Tabs: Projects | Media Library */}
           <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800/80">
