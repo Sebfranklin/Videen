@@ -1377,6 +1377,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         const startWall = performance.now() / 1000;
         wallAnchorRef.current = startWall - playheadRef.current;
+        lastPlayheadUiRef.current = 0; // first readout after resume must land
 
         const ctx = getAudioCtx();
         audioClockStartRef.current = ctx.currentTime;

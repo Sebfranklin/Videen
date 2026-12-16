@@ -272,6 +272,7 @@ export const AiStudioPanel: React.FC = () => {
               setShowFxDrawer(false);
               setAiSubTab('skills');
             }}
+            aria-label={`Skills.md system prompts (${enabledSkillCount} enabled)`}
             data-help-title="Skills.md System Prompts"
             data-help-desc="Write or toggle custom markdown rules and system prompts that guide every AI edit."
             className={`pb-1 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -291,6 +292,7 @@ export const AiStudioPanel: React.FC = () => {
               setShowFxDrawer(false);
               setAiSubTab('provider');
             }}
+            aria-label="AI provider and model settings"
             data-help-title="AI Provider & Model Settings"
             data-help-desc="Configure any OpenAI-compatible API key, base URL, and pick from available models."
             className={`pb-1 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
