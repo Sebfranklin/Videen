@@ -65,6 +65,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
     setActiveModal,
     togglePlay,
     seek,
+    cutLongPauses,
     notify,
   } = useStudio();
 
@@ -501,6 +502,15 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-semibold text-white whitespace-nowrap shrink-0"
           >
             {sttBusy ? `Transcribing… ${sttPct}%` : 'Auto-Transcribe'}
+          </button>
+          <button
+            type="button"
+            onClick={cutLongPauses}
+            data-help-title="Cut the Long Pauses"
+            data-help-desc="Uses the Whistle word timings to slice out silences longer than about half a second. Undo brings them back."
+            className="min-h-[34px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs font-semibold text-zinc-800 dark:text-zinc-100 whitespace-nowrap shrink-0"
+          >
+            Cut the long pauses
           </button>
           <button
             type="button"

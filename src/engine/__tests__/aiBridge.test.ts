@@ -4,6 +4,7 @@ import { wordsToCaptionItems } from '../whistleStt';
 import { extractStreamDelta } from '../aiBridge';
 import { captionsToVtt } from '../exporter';
 import { buildProjectZip, parseProjectZip, unzipStore, zipStore } from '../projectZip';
+import { cutSilences, findSilenceGaps } from '../silenceCut';
 
 // The stream-delta extractor lives inside aiBridge as a private helper; it is
 // exercised end-to-end by the live SSE smoke test. Here we cover the pure
@@ -103,6 +104,56 @@ test('buildProjectZip/parseProjectZip round-trip a project + asset', async () =>
   assert.equal(parsed.assets[0].id, 'a_1');
   const bytes = new Uint8Array(await parsed.assets[0].blob.arrayBuffer());
   assert.deepEqual([...bytes], [9, 8, 7]);
+});
+
+test('findSilenceGaps finds long pauses between words with padding', () => {
+  const words = [
+    { word: 'a', start: 0, end: 0.5, probability: 1 },
+    { word: 'b', start: 0.6, end: 1.0, probability: 1 },
+    { word: 'c', start: 2.4, end: 3.0, probability: 1 },
+  ];
+  const gaps = findSilenceGaps(words);
+  assert.equal(gaps.length, 1);
+  assert.ok(Math.abs(gaps[0].start - 1.12) < 0.01);
+  assert.ok(Math.abs(gaps[0].end - 2.28) < 0.01);
+  assert.ok(gaps[0].duration >= 0.6);
+});
+
+test('cutSilences drops silent video and ripples captions back', () => {
+  const project = {
+    v: 1 as const,
+    meta: { title: 'T', ratio: '9:16' as const, fps: 30 as const, res: '720p' as const, bg: '#000', fill: true },
+    audio: { voice: null, bgm: null },
+    tracks: [
+      {
+        id: 't1', type: 'video' as const, asset: 'a1', label: 'V', duration: 10,
+        in: 0, out: 10, speed: 1, vol: 1, fit: 'cover' as const, look: 'none' as const,
+        brightness: 0, contrast: 0,
+        anim: { ease: 'linear' as const, from: {}, to: {} },
+        transition: { type: 'cut' as const, sec: 0 }, fx: [],
+      },
+    ],
+    overlays: [],
+    captions: {
+      style: { preset: 'classic' as const, font: 'sans', size: 40, y: 0.78, color: '#fff', highlight: '#ff0', bg: '#000', anim: 'pop' as const },
+      items: [{ id: 'c1', text: 'late line', start: 5, end: 6 }],
+      transcriptWords: [
+        { word: 'a', start: 0, end: 0.5, probability: 1 },
+        { word: 'b', start: 5, end: 5.5, probability: 1 },
+      ],
+    },
+    customFx: {},
+    notes: {},
+  };
+  const gaps = findSilenceGaps(project.captions.transcriptWords);
+  assert.ok(gaps.length >= 1);
+  const res = cutSilences(project as never, gaps);
+  assert.ok(res.removedSec > 0.5);
+  // The late caption must have moved earlier by roughly the removed amount.
+  assert.ok(res.project.captions.items[0].start < 5);
+  // Total timeline shrank.
+  const totalAfter = res.project.tracks.reduce((n, t) => n + (t.type === 'video' ? (t.out || 0) - (t.in || 0) : t.duration || 0), 0);
+  assert.ok(totalAfter < 10);
 });
 
 test('wordsToCaptionItems trims surrounding whitespace', () => {

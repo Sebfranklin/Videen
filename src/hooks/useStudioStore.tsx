@@ -56,6 +56,7 @@ import {
 import { getAudioCtx, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
 import { decodeAudioTrack, grabFrame, probeMedia } from '../engine/mediabunnyMedia';
 import { templateById } from '../engine/templates';
+import { cutSilences, findSilenceGaps } from '../engine/silenceCut';
 import {
   idbDeleteCheckpointsForEntries,
   idbGetCheckpoint,
@@ -298,6 +299,7 @@ interface StudioContextValue {
   scanAllMedia: (silent?: boolean) => Promise<void>;
   autoPlaceCaptionsY: () => Promise<void>;
   runVisionDescribe: () => Promise<void>;
+  cutLongPauses: () => void;
 
   toggleAiRef: (item: Omit<AiReference, 'id'> & { id?: string }) => void;
   removeAiRef: (id: string) => void;
@@ -2664,6 +2666,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     notify(n ? `Freed ${n} unused file(s)` : 'All uploaded media is in use');
   }, [notify]);
 
+  const cutLongPauses = useCallback(() => {
+    const words = projectRef.current.captions.transcriptWords || [];
+    if (words.length < 2) {
+      notify('Transcribe your voice first (Auto-Transcribe), then pauses can be cut', true);
+      return;
+    }
+    const gaps = findSilenceGaps(words);
+    if (!gaps.length) {
+      notify('No long pauses found — your speech is already tight');
+      return;
+    }
+    const res = cutSilences(projectRef.current, gaps);
+    if (!res.removedSec) {
+      notify('No pauses could be cut from the clips', true);
+      return;
+    }
+    replaceProject(res.project, true);
+    notify(`Cut ${res.gapsRemoved} pause${res.gapsRemoved === 1 ? '' : 's'} (−${res.removedSec.toFixed(1)}s) — Undo brings them back`);
+  }, [notify, replaceProject]);
+
   const autoPlaceCaptionsY = useCallback(async () => {
     await scanAllMedia(true);
     const votes: Record<number, number> = { 0.15: 0, 0.5: 0, 0.8: 0 };
@@ -4031,6 +4053,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     scanAllMedia,
     autoPlaceCaptionsY,
     runVisionDescribe,
+    cutLongPauses,
 
     toggleAiRef,
     removeAiRef,
