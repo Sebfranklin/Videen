@@ -299,6 +299,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   const st = project.captions.style;
   const [sttBusy, setSttBusy] = useState(false);
   const [sttPct, setSttPct] = useState(0);
+  const [sttPhase, setSttPhase] = useState<'download' | 'inference'>('inference');
   const [whistleState, setWhistleState] = useState<WhistleModelState>(() => getWhistleModelState());
   const [whistleBusy, setWhistleBusy] = useState(false);
 
@@ -333,9 +334,11 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
     }
     setSttBusy(true);
     setSttPct(0);
+    setSttPhase(whistleState.status === 'cached' ? 'inference' : 'download');
     try {
       const res = await transcribeAudioWithTimestamps(audioBlob, {
         onProgress: (pct) => setSttPct(pct),
+        onPhase: (phase) => setSttPhase(phase),
       });
       const items = res.words?.length
         ? wordsToCaptionItems(res.words, 5)
@@ -502,7 +505,11 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             data-help-desc="Runs lightweight on-device Whistle STT to generate timed captions."
             className="min-h-[34px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-semibold text-white whitespace-nowrap shrink-0"
           >
-            {sttBusy ? `Transcribing… ${sttPct}%` : 'Auto-Transcribe'}
+            {sttBusy
+              ? sttPhase === 'download'
+                ? `Downloading speech model… ${sttPct * 2}%`
+                : `Transcribing… ${sttPct}%`
+              : 'Auto-Transcribe'}
           </button>
           <button
             type="button"

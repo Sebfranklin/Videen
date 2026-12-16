@@ -121,9 +121,26 @@ async function decodeToPcm16k(blob: Blob): Promise<Float32Array> {
 
 export async function transcribeAudioWithTimestamps(
   audio: AudioSource,
-  options?: { language?: SpeechLanguage; onProgress?: (pct: number) => void }
+  options?: {
+    language?: SpeechLanguage;
+    onProgress?: (pct: number) => void;
+    /** 'download' while the 17MB model arrives (0-50%), then 'inference' (50-100%). */
+    onPhase?: (phase: 'download' | 'inference') => void;
+  }
 ): Promise<Omit<TranscriptionResult, 'words'> & { words: TranscriptWordItem[] }> {
-  const whistle = await getWhistle();
+  // Model download is the first half of the wait on a fresh device; surface
+  // it instead of sitting at 0% (previously getWhistle() got no callback).
+  const whistle = await getWhistle((p) => {
+    const pct =
+      p.percentage != null
+        ? Math.round(p.percentage)
+        : p.total && p.total > 0
+          ? Math.round((p.loaded / p.total) * 100)
+          : 0;
+    if (pct < 100) options?.onPhase?.('download');
+    options?.onProgress?.(Math.min(50, Math.round(pct / 2)));
+  });
+  options?.onPhase?.('inference');
 
   if (typeof Blob !== 'undefined' && audio instanceof Blob) {
     const pcm = await decodeToPcm16k(audio).catch(() => null);
@@ -164,7 +181,7 @@ export async function transcribeAudioWithTimestamps(
             if (i > 0 && ws < startSec + CHUNK_OVERLAP_SEC) return;
             allWords.push({ word: w.word, start: Number(ws.toFixed(3)), end: Number(we.toFixed(3)), probability: w.probability });
           });
-          options?.onProgress?.(Math.round(((i + 1) / starts.length) * 100));
+          options?.onProgress?.(50 + Math.round((((i + 1) / starts.length) * 100) / 2));
         }
       }
       allWords.sort((a, b) => a.start - b.start);
