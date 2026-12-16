@@ -55,6 +55,17 @@ import {
 } from '../engine/aiBridge';
 import { getAudioCtx, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
 import {
+  idbDeleteCheckpointsForEntries,
+  idbGetCheckpoint,
+  idbLoadCheckpointsForThread,
+  idbLoadEntries,
+  idbLoadThreads,
+  idbSaveCheckpoint,
+  idbSaveEntries,
+  idbSaveThreads,
+  type ChatCheckpoint,
+} from '../engine/chatStore';
+import {
   ExportOptions,
   ExportProgress,
   exportCurrentFramePng,
@@ -192,6 +203,7 @@ interface StudioContextValue {
   chatThreads: AiChatThread[];
   activeThreadId: string | null;
   aiStreamingText: string;
+  aiThinkingStep: string;
   aiBusy: boolean;
   skills: SkillDoc[];
   aiRefs: AiReference[];
@@ -315,6 +327,7 @@ interface StudioContextValue {
   selectThread: (threadId: string) => void;
   deleteThread: (threadId: string) => void;
   stopAiRequest: () => void;
+  restoreToEntry: (entryId: string) => Promise<boolean>;
   saveCustomFx: (id: string, params: Record<string, number>, code: string) => void;
   deleteCustomFx: (id: string) => void;
   saveCustomAnim: (id: string, def: CustomAnimDef) => void;
@@ -752,6 +765,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           {
             id: 'thread_legacy',
             title: (legacy.find((m) => m.kind === 'me')?.text || 'Earlier chat').slice(0, 48),
+            projectId: null,
             createdAt: now,
             updatedAt: now,
             entryCount: legacy.length,
@@ -770,20 +784,67 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
+  const chatThreadsRef = useRef<AiChatThread[]>(chatThreads);
+  chatThreadsRef.current = chatThreads;
   const [chatLog, setChatLog] = useState<AiChatEntry[]>(() => {
     try {
       const raw: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
       const tid = activeThreadIdRef.current;
       if (!tid) return Array.isArray(raw) ? raw : [];
-      const forThread = raw.filter((m) => !m.threadId || m.threadId === tid);
-      return forThread.length ? forThread : raw;
+      // Untagged (legacy) entries belong to the legacy thread only — never to
+      // every thread. Stamp them once so they stop leaking across chats.
+      return raw
+        .map((m) => (!m.threadId ? { ...m, threadId: 'thread_legacy' } : m))
+        .filter((m) => m.threadId === tid);
     } catch {
       return [];
     }
   });
   const chatLogRef = useRef(chatLog);
   chatLogRef.current = chatLog;
+
+  // Hydrate chat from IndexedDB (authoritative store); localStorage is the
+  // fast mirror written on every persist. Legacy untagged entries are stamped
+  // to the legacy thread exactly once here.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [idbThreads, idbEntries] = await Promise.all([idbLoadThreads(), idbLoadEntries()]);
+        if (cancelled) return;
+        const threads = idbThreads && idbThreads.length ? idbThreads : null;
+        const entries = idbEntries && idbEntries.length ? idbEntries : null;
+        if (threads) setChatThreads(threads);
+        if (entries) {
+          const stamped = entries.map((m) =>
+            !m.threadId ? { ...m, threadId: 'thread_legacy' } : m
+          );
+          const tid = activeThreadIdRef.current;
+          if (tid) {
+            const forThread = stamped.filter((m) => m.threadId === tid);
+            chatLogRef.current = forThread.slice(-200);
+            setChatLog(forThread.slice(-200));
+          }
+          const activeTid = activeThreadIdRef.current;
+          if (activeTid) {
+            const cps = await idbLoadCheckpointsForThread(activeTid);
+            if (!cancelled && cps.length) {
+              const cpIds = new Set(cps.map((c) => c.entryId));
+              setChatLog((prev) =>
+                prev.map((m) => (cpIds.has(m.id) ? { ...m, hasCheckpoint: true } : m))
+              );
+            }
+          }
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [aiStreamingText, setAiStreamingText] = useState('');
+  const [aiThinkingStep, setAiThinkingStep] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const aiAbortRef = useRef<AbortController | null>(null);
 
@@ -1717,6 +1778,51 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playheadRef.current = 0;
       setPlayhead(0);
       setSelectedTransitionId(null);
+      // Continue this project's own chat: pick its most recent thread, or
+      // start a fresh session scoped to this project. New Chat in the panel
+      // then creates another session in this project only.
+      (() => {
+        const mine = chatThreadsRef.current
+          .filter((t) => t.projectId === id)
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        const cur = activeThreadIdRef.current;
+        const curThread = chatThreadsRef.current.find((t) => t.id === cur);
+        if (mine.length && (!curThread || curThread.projectId !== id)) {
+          const pick = mine[0];
+          activeThreadIdRef.current = pick.id;
+          setActiveThreadId(pick.id);
+          try {
+            localStorage.setItem(LS.ACTIVE_THREAD, pick.id);
+          } catch {}
+          void (async () => {
+            try {
+              const idbEntries = await idbLoadEntries();
+              const source: AiChatEntry[] =
+                idbEntries && idbEntries.length
+                  ? idbEntries
+                  : JSON.parse(localStorage.getItem(LS.C) || '[]');
+              const stamped = source.map((m) =>
+                !m.threadId ? { ...m, threadId: 'thread_legacy' } : m
+              );
+              setChatLog(stamped.filter((m) => m.threadId === pick.id).slice(-200));
+              const cps = await idbLoadCheckpointsForThread(pick.id);
+              if (cps.length) {
+                const cpIds = new Set(cps.map((c) => c.entryId));
+                setChatLog((prev) =>
+                  prev.map((m) => (cpIds.has(m.id) ? { ...m, hasCheckpoint: true } : m))
+                );
+              }
+            } catch {}
+          })();
+        } else if (!mine.length && curThread && curThread.projectId && curThread.projectId !== id) {
+          activeThreadIdRef.current = null;
+          setActiveThreadId(null);
+          setChatLog([]);
+          try {
+            localStorage.removeItem(LS.ACTIVE_THREAD);
+          } catch {}
+        }
+      })();
       commitNav({
         layer: 'screen',
         screen: 'editor',
@@ -2596,6 +2702,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const serializable = next.map(({ videoUrl: _v, ...rest }) => rest);
         localStorage.setItem(LS.C, JSON.stringify(serializable));
       } catch {}
+      idbSaveEntries(next);
       const firstMe = next.find((m) => m.kind === 'me');
       if (tid && firstMe) {
         setChatThreads((threads) => {
@@ -2610,6 +2717,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 {
                   id: tid,
                   title: firstMe.text.slice(0, 48),
+                  projectId: activeProjectIdRef.current,
                   createdAt: Date.now(),
                   updatedAt: Date.now(),
                   entryCount: next.length,
@@ -2619,6 +2727,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           try {
             localStorage.setItem(LS.THREADS, JSON.stringify(updated));
           } catch {}
+          idbSaveThreads(updated);
           return updated;
         });
       }
@@ -3081,6 +3190,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [chatLog, renderEntryClip]
   );
 
+  const loadThreadEntries = useCallback(async (threadId: string) => {
+    try {
+      const idbEntries = await idbLoadEntries();
+      const source: AiChatEntry[] =
+        idbEntries && idbEntries.length
+          ? idbEntries
+          : JSON.parse(localStorage.getItem(LS.C) || '[]');
+      const stamped = source.map((m) =>
+        !m.threadId ? { ...m, threadId: 'thread_legacy' } : m
+      );
+      const mine = stamped.filter((m) => m.threadId === threadId);
+      setChatLog(mine.slice(-200));
+      const cps = await idbLoadCheckpointsForThread(threadId);
+      if (cps.length) {
+        const cpIds = new Set(cps.map((c) => c.entryId));
+        setChatLog((prev) =>
+          prev.map((m) => (cpIds.has(m.id) ? { ...m, hasCheckpoint: true } : m))
+        );
+      }
+    } catch {
+      setChatLog([]);
+    }
+  }, []);
+
   const newChat = useCallback((): string => {
     const id = 'thread_' + Date.now().toString(36);
     setActiveThreadId(id);
@@ -3089,22 +3222,36 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(LS.ACTIVE_THREAD, id);
     } catch {}
     setChatLog([]);
-    setChatThreads((prev) => [{ id, title: 'New chat', createdAt: Date.now(), updatedAt: Date.now(), entryCount: 0 }, ...prev]);
+    const thread: AiChatThread = {
+      id,
+      title: 'New chat',
+      projectId: activeProjectIdRef.current,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      entryCount: 0,
+    };
+    setChatThreads((prev) => {
+      const next = [thread, ...prev];
+      try {
+        localStorage.setItem(LS.THREADS, JSON.stringify(next));
+      } catch {}
+      idbSaveThreads(next);
+      return next;
+    });
     return id;
   }, []);
 
-  const selectThread = useCallback((threadId: string) => {
-    setActiveThreadId(threadId);
-    activeThreadIdRef.current = threadId;
-    try {
-      localStorage.setItem(LS.ACTIVE_THREAD, threadId);
-      const all: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
-      const filtered = all.filter((m) => !m.threadId || m.threadId === threadId);
-      setChatLog(filtered.slice(-200));
-    } catch {
-      setChatLog([]);
-    }
-  }, []);
+  const selectThread = useCallback(
+    (threadId: string) => {
+      setActiveThreadId(threadId);
+      activeThreadIdRef.current = threadId;
+      try {
+        localStorage.setItem(LS.ACTIVE_THREAD, threadId);
+      } catch {}
+      void loadThreadEntries(threadId);
+    },
+    [loadThreadEntries]
+  );
 
   const deleteThread = useCallback(
     (threadId: string) => {
@@ -3113,12 +3260,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         try {
           localStorage.setItem(LS.THREADS, JSON.stringify(next));
         } catch {}
+        idbSaveThreads(next);
         return next;
       });
       try {
         const all: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
         const kept = all.filter((m) => m.threadId !== threadId);
         localStorage.setItem(LS.C, JSON.stringify(kept.map(({ videoUrl: _v, ...r }) => r)));
+        idbSaveEntries(kept);
+        idbDeleteCheckpointsForEntries(all.filter((m) => m.threadId === threadId).map((m) => m.id));
       } catch {}
       if (activeThreadIdRef.current === threadId) {
         setChatLog([]);
@@ -3138,7 +3288,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     aiAbortRef.current = null;
     setAiBusy(false);
     setAiStreamingText('');
+    setAiThinkingStep('');
   }, []);
+
+  // Git-like restore: put the project back exactly as it was before this
+  // user message was sent. Later messages stay in the log, so restoring a
+  // later message is the way forward again.
+  const restoreToEntry = useCallback(
+    async (entryId: string): Promise<boolean> => {
+      const cp: ChatCheckpoint | undefined = await idbGetCheckpoint(entryId);
+      if (!cp) {
+        notify('No saved checkpoint for that message yet', true);
+        return false;
+      }
+      try {
+        const restored = sanitizeProject(JSON.parse(cp.json), assetMetaMapRef.current).project;
+        replaceProject(restored, true);
+        notify('Restored the project to before that message');
+        return true;
+      } catch {
+        notify('Could not restore that checkpoint', true);
+        return false;
+      }
+    },
+    [notify, replaceProject]
+  );
 
   const sendAiPrompt = useCallback(
     async (
@@ -3171,9 +3345,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           )
         );
       } else {
+        // Git-like checkpoint: remember the project exactly as it was before
+        // this message, so "Restore to here" can rewind every later AI edit.
+        try {
+          const cpJson = JSON.stringify(projectRef.current);
+          if (cpJson.length < 2_000_000) {
+            idbSaveCheckpoint({
+              entryId: reqId,
+              threadId: tid,
+              projectId: activeProjectIdRef.current,
+              at: Date.now(),
+              json: cpJson,
+            });
+          }
+        } catch {}
         persistChat((prev) => [
           ...prev,
-          { id: reqId, threadId: tid, kind: 'me', text: clean, refs: pinned.length ? pinned : undefined },
+          {
+            id: reqId,
+            threadId: tid,
+            kind: 'me',
+            text: clean,
+            hasCheckpoint: true,
+            refs: pinned.length ? pinned : undefined,
+          },
           { id: workId, threadId: tid, kind: 'res', text: '', status: 'working', renderPct: 0 },
         ]);
         if (opts?.refs === undefined && pinned.length) setAiRefs([]);
@@ -3181,6 +3376,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setAiBusy(true);
       setAiStreamingText('');
+      setAiThinkingStep('Reading your video…');
       const ctrl = new AbortController();
       aiAbortRef.current = ctrl;
       try {
@@ -3207,10 +3403,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const historyMsgs: AiChatMessage[] = historySource
           .filter((m) => m.kind === 'me' || (m.kind === 'ai' && !m.err) || (m.kind === 'res' && m.status === 'done'))
           .slice(-12)
-          .map((m) => ({
-            role: m.kind === 'me' ? ('user' as const) : ('assistant' as const),
-            content: m.text.slice(0, 2000),
-          }));
+          .map((m) => {
+            // Applied-result summaries first (they carry the ops outcome);
+            // fall back to the raw text, capped, for plain replies.
+            const summary = m.kind === 'res' ? m.text : '';
+            const body =
+              summary && summary.length >= 8 ? summary : m.scratchpad?.plan || m.text;
+            const tags = m.tags?.length ? ` [${m.tags.join(', ')}]` : '';
+            return {
+              role: m.kind === 'me' ? ('user' as const) : ('assistant' as const),
+              content: `${body.slice(0, 1200)}${tags}`,
+            };
+          });
 
         const messages: AiChatMessage[] = [
           { role: 'system', content: sysPrompt },
@@ -3219,15 +3423,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           { role: 'user', content: `${refNote}${modeHint}\n\n## Request\n${clean}`.trim() },
         ];
 
+        setAiThinkingStep('Planning your edit…');
         const raw = await callServerAIMessages(messages, imageDataUrl, byokRef.current, {
           signal: ctrl.signal,
           stream: true,
-          onDelta: (acc) => setAiStreamingText(acc),
+          onDelta: (acc) => {
+            setAiStreamingText(acc);
+            setAiThinkingStep('Writing the edit…');
+          },
         });
+        setAiThinkingStep('Applying to your video…');
         setAiStreamingText('');
         applyAiJsonText(raw, workId);
+        setAiThinkingStep('');
       } catch (e: unknown) {
         setAiStreamingText('');
+        setAiThinkingStep('');
         const rawMsg = (e as Error)?.message || 'AI service unavailable offline.';
         const msg = /this operation was aborted|aborted/i.test(rawMsg)
           ? 'Request timed out or was aborted. Tap Retry to run it again.'
@@ -3311,12 +3522,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const all: AiChatEntry[] = JSON.parse(localStorage.getItem(LS.C) || '[]');
         const kept = all.filter((m) => m.threadId && m.threadId !== tid);
         localStorage.setItem(LS.C, JSON.stringify(kept.map(({ videoUrl: _v, ...r }) => r)));
+        idbSaveEntries(kept);
+        idbDeleteCheckpointsForEntries(all.filter((m) => m.threadId === tid).map((m) => m.id));
       } catch {}
       setChatThreads((prev) => {
         const next = prev.filter((t) => t.id !== tid);
         try {
           localStorage.setItem(LS.THREADS, JSON.stringify(next));
         } catch {}
+        idbSaveThreads(next);
         return next;
       });
       setActiveThreadId(null);
@@ -3660,6 +3874,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     chatThreads,
     activeThreadId,
     aiStreamingText,
+    aiThinkingStep,
     aiBusy,
     skills,
     aiRefs,
@@ -3764,6 +3979,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     selectThread,
     deleteThread,
     stopAiRequest,
+    restoreToEntry,
     saveCustomFx,
     deleteCustomFx,
     saveCustomAnim,
