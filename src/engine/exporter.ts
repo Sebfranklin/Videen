@@ -1,7 +1,8 @@
 import type { AssetMeta, CustomAnimDef, CustomFxDef, CustomTransDef, Project, Track } from '../types/studio';
 import { getAudioCtx, mixProjectAudioOffline } from './audio';
 import { idbGetAsset } from './idb';
-import { TinyMP4Muxer, TinyWebMMuxer, audioBufferToWavBlob } from './muxers';
+import { audioBufferToWavBlob } from './muxers';
+import { MbMP4Muxer, MbWebMMuxer } from './mediabunnyMuxers';
 import { RATIOS, computeTimeline, drawSceneFrame } from './renderer';
 
 function hasAnyProjectAudio(project: Project): boolean {
@@ -407,14 +408,14 @@ export async function runVideoExport(params: {
         ext = isM ? 'mp4' : 'webm';
         const hasMuxAudio = Boolean(mixed && aCfg);
         const mux = isM
-          ? new TinyMP4Muxer({
+          ? new MbMP4Muxer({
               width: outW,
               height: outH,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
             })
-          : new TinyWebMMuxer({
+          : new MbWebMMuxer({
               width: outW,
               height: outH,
               vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
@@ -516,7 +517,7 @@ export async function runVideoExport(params: {
         vEnc.close();
         vEnc = null;
         if (eEnc) throw eEnc;
-        blob = mux.finalizeBlob();
+        blob = await mux.finalizeBlob();
       } catch (encErr: unknown) {
         try {
           if (vEnc && vEnc.state !== 'closed') vEnc.close();
@@ -807,14 +808,14 @@ export async function renderSegmentPreview(params: {
         const isM = mode === 'mp4';
         const hasMuxAudio = Boolean(segAudio && aCfg);
         const mux = isM
-          ? new TinyMP4Muxer({
+          ? new MbMP4Muxer({
               width: outW,
               height: outH,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
             })
-          : new TinyWebMMuxer({
+          : new MbWebMMuxer({
               width: outW,
               height: outH,
               vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
@@ -914,7 +915,7 @@ export async function renderSegmentPreview(params: {
         vEnc.close();
         vEnc = null;
         if (eEnc) throw eEnc;
-        blob = mux.finalizeBlob();
+        blob = await mux.finalizeBlob();
       } catch {
         try {
           if (vEnc && vEnc.state !== 'closed') vEnc.close();
