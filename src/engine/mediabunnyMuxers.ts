@@ -11,6 +11,7 @@ import {
   EncodedVideoPacketSource,
   Mp4OutputFormat,
   Output,
+  TextSubtitleSource,
   WebMOutputFormat,
   type AudioCodec,
   type VideoCodec,
@@ -32,18 +33,24 @@ export class MbMP4Muxer {
   private audioMeta: EncodedAudioChunkMetadata | null = null;
   private seq = 0;
 
+  private subtitles: TextSubtitleSource | null = null;
+
   constructor({
     width,
     height,
     hasAudio = false,
     sampleRate = 48000,
     channels = 2,
+    title,
+    subtitlesVtt,
   }: {
     width: number;
     height: number;
     hasAudio?: boolean;
     sampleRate?: number;
     channels?: number;
+    title?: string;
+    subtitlesVtt?: string;
   }) {
     this.width = Math.max(2, (width | 0) & ~1);
     this.height = Math.max(2, (height | 0) & ~1);
@@ -52,13 +59,21 @@ export class MbMP4Muxer {
     this.channels = channels || 2;
 
     this.output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
+    if (title) this.output.setMetadataTags({ title });
     this.video = new EncodedVideoPacketSource('avc' as VideoCodec);
     this.output.addVideoTrack(this.video);
     if (this.hasAudio) {
       this.audio = new EncodedAudioPacketSource('aac' as AudioCodec);
       this.output.addAudioTrack(this.audio);
     }
+    if (subtitlesVtt) {
+      this.subtitles = new TextSubtitleSource('webvtt');
+      this.output.addSubtitleTrack(this.subtitles, { languageCode: 'eng' });
+    }
     void this.output.start();
+    if (this.subtitles && subtitlesVtt) {
+      void this.subtitles.add(subtitlesVtt).then(() => this.subtitles?.close()).catch(() => {});
+    }
   }
 
   addVideoSample(
@@ -140,6 +155,8 @@ export class MbWebMMuxer {
   private videoCodec: VideoCodec;
   private seq = 0;
 
+  private subtitles: TextSubtitleSource | null = null;
+
   constructor({
     width,
     height,
@@ -147,6 +164,8 @@ export class MbWebMMuxer {
     hasAudio = false,
     sampleRate = 48000,
     channels = 2,
+    title,
+    subtitlesVtt,
   }: {
     width: number;
     height: number;
@@ -154,6 +173,8 @@ export class MbWebMMuxer {
     hasAudio?: boolean;
     sampleRate?: number;
     channels?: number;
+    title?: string;
+    subtitlesVtt?: string;
   }) {
     this.width = Math.max(2, (width | 0) & ~1);
     this.height = Math.max(2, (height | 0) & ~1);
@@ -163,13 +184,21 @@ export class MbWebMMuxer {
     this.videoCodec = (vCodec === 'V_VP9' ? 'vp9' : 'vp8') as VideoCodec;
 
     this.output = new Output({ format: new WebMOutputFormat(), target: new BufferTarget() });
+    if (title) this.output.setMetadataTags({ title });
     this.video = new EncodedVideoPacketSource(this.videoCodec);
     this.output.addVideoTrack(this.video);
     if (this.hasAudio) {
       this.audio = new EncodedAudioPacketSource('opus' as AudioCodec);
       this.output.addAudioTrack(this.audio);
     }
+    if (subtitlesVtt) {
+      this.subtitles = new TextSubtitleSource('webvtt');
+      this.output.addSubtitleTrack(this.subtitles, { languageCode: 'eng' });
+    }
     void this.output.start();
+    if (this.subtitles && subtitlesVtt) {
+      void this.subtitles.add(subtitlesVtt).then(() => this.subtitles?.close()).catch(() => {});
+    }
   }
 
   addVideoSample(
