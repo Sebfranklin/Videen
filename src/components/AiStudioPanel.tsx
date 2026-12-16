@@ -38,10 +38,18 @@ import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
 
 const STARTER_PROMPTS = [
-  'Create a 3-scene motion graphics video with custom animations and bold headlines',
-  'Design a custom zoom-bounce animation and show me a sample to review first',
-  'Sharpen pacing with expoOut curves, directional transitions, and balanced audio fades',
-  'Adapt this project responsively for 16:9 widescreen without clipping overlays',
+  'Make a punchy short video from my clips with bold titles',
+  'Clean up the audio and cut out the long pauses',
+  'Add captions and a title card that matches my video',
+  'Make it vertical so it fits phones (9:16)',
+  'Show me a sample first, then I will decide',
+];
+
+const NEXT_STEPS = [
+  'Add captions',
+  'Make it vertical (9:16)',
+  'Cut the long pauses',
+  'Show me another version',
 ];
 
 export const AiStudioPanel: React.FC = () => {
@@ -56,6 +64,7 @@ export const AiStudioPanel: React.FC = () => {
     chatThreads,
     activeThreadId,
     aiStreamingText,
+    aiThinkingStep,
     aiBusy,
     activeModal,
     aiSubTab,
@@ -91,6 +100,7 @@ export const AiStudioPanel: React.FC = () => {
     selectThread,
     deleteThread,
     stopAiRequest,
+    restoreToEntry,
     jumpToClipEdit,
     copyBriefText,
     copyRawText,
@@ -1144,11 +1154,11 @@ export const AiStudioPanel: React.FC = () => {
             {chatLog.length === 0 ? (
               <div className={`h-full flex flex-col justify-center mx-auto px-1 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                  Describe an edit
+                  What would you like to make?
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  Pin clips or cuts with <strong className="font-medium">@Ref</strong>, guide behavior in{' '}
-                  <strong className="font-medium">Skills.md</strong>, and watch every AI result right here.
+                  Just say it in your own words. You can tap any message on the left to restore your
+                  video to how it was before that step — nothing is ever lost.
                 </p>
 
                 <div className="mt-4 divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
@@ -1201,6 +1211,18 @@ export const AiStudioPanel: React.FC = () => {
                           <RotateCcw className="w-3 h-3" />
                           <span>Retry</span>
                         </button>
+                        {m.hasCheckpoint && (
+                          <button
+                            type="button"
+                            disabled={aiBusy}
+                            onClick={() => void restoreToEntry(m.id)}
+                            title="Put your video back exactly as it was before this message. Later steps stay listed, so you can restore forward too."
+                            className="inline-flex items-center gap-1 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 transition-colors"
+                          >
+                            <span aria-hidden="true">↩</span>
+                            <span>Restore to before this</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1354,6 +1376,21 @@ export const AiStudioPanel: React.FC = () => {
                       onDismissProposal={() => dismissAiProposal(m.id)}
                       onUndo={undo}
                     />
+                    {idx === chatLog.length - 1 && m.status === 'done' && !aiBusy && (
+                      <div className="flex flex-wrap gap-1.5 pt-1" aria-label="Suggested next steps">
+                        <span className="text-[11px] text-zinc-400 self-center">Next:</span>
+                        {NEXT_STEPS.map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => void sendAiPrompt(s)}
+                            className="px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                          >
+                            {s}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -1445,10 +1482,58 @@ export const AiStudioPanel: React.FC = () => {
 
           {/* Sleek Borderless-feel Composer */}
           <div className="pt-1 pb-2 shrink-0 space-y-1.5">
-            {aiBusy && aiStreamingText && (
-              <pre className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 max-h-28 overflow-y-auto studio-scroll whitespace-pre-wrap break-words">
-                {aiStreamingText.slice(-1200)}
-              </pre>
+            {aiBusy && (
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-3.5 py-3 space-y-1.5">
+                {['Reading your video', 'Planning the edit', 'Writing the changes', 'Applying to your video'].map(
+                  (step, i) => {
+                    const activeLabel = aiThinkingStep.replace(/…$/, '');
+                    const currentIdx = Math.max(
+                      0,
+                      ['Reading your video', 'Planning your edit', 'Writing the edit', 'Applying to your video'].findIndex(
+                        (s) => s.replace(/…$/, '') === activeLabel
+                      )
+                    );
+                    const done = i < currentIdx;
+                    const active = i === currentIdx;
+                    return (
+                      <div key={step} className="flex items-center gap-2 text-[12px]">
+                        <span
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 text-[10px] ${
+                            done
+                              ? 'bg-emerald-500 text-white'
+                              : active
+                                ? 'bg-blue-600 text-white animate-pulse'
+                                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          {done ? '✓' : active ? '•' : i + 1}
+                        </span>
+                        <span
+                          className={
+                            active
+                              ? 'font-medium text-zinc-900 dark:text-zinc-100'
+                              : done
+                                ? 'text-zinc-500 dark:text-zinc-400'
+                                : 'text-zinc-400 dark:text-zinc-500'
+                          }
+                        >
+                          {step}
+                        </span>
+                      </div>
+                    );
+                  }
+                )}
+                {aiStreamingText && (
+                  <details className="pt-1">
+                    <summary className="text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer">
+                      Technical details
+                    </summary>
+                    <pre className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400 max-h-24 overflow-y-auto studio-scroll whitespace-pre-wrap break-words bg-white dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2 mt-1.5">
+                      {aiStreamingText.slice(-1500)}
+                    </pre>
+                  </details>
+                )}
+              </div>
             )}
             {attachBusy && (
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 px-1">
