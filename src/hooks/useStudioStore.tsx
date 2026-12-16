@@ -2702,7 +2702,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const stats = measureLoudness(mixed);
       const plan = planNormalize(stats, -14);
       if (Math.abs(plan.gainDb) < 0.5) {
-        notify(`Audio is already at ${stats.integratedLufs.toFixed(1)} LUFS — nicely loud`);
+        notify(
+          plan.ceilingLimited
+            ? `Audio is ${stats.integratedLufs.toFixed(1)} LUFS but peaks are already at the ceiling — loudness can't rise without clipping`
+            : `Audio is already at ${stats.integratedLufs.toFixed(1)} LUFS — nicely loud`
+        );
         return;
       }
       updateProject((d) => {
