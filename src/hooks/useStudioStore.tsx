@@ -54,8 +54,20 @@ import {
   scanAssetSceneNote,
 } from '../engine/aiBridge';
 import { getAudioCtx, mixProjectAudioOffline, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
-import { decodeAudioTrack, grabFrame, probeMedia } from '../engine/mediabunnyMedia';
 import { templateById } from '../engine/templates';
+
+// Heavy media stack (Mediabunny + exporter) loads on first use, not at boot:
+// ~550kB raw off the initial bundle.
+let mediaModPromise: Promise<typeof import('../engine/mediabunnyMedia')> | null = null;
+const loadMedia = () => {
+  if (!mediaModPromise) mediaModPromise = import('../engine/mediabunnyMedia');
+  return mediaModPromise;
+};
+let exporterModPromise: Promise<typeof import('../engine/exporter')> | null = null;
+const loadExporter = () => {
+  if (!exporterModPromise) exporterModPromise = import('../engine/exporter');
+  return exporterModPromise;
+};
 import { cutSilences, findSilenceGaps } from '../engine/silenceCut';
 import { measureLoudness, planNormalize } from '../engine/loudness';
 import {
@@ -69,14 +81,7 @@ import {
   idbSaveThreads,
   type ChatCheckpoint,
 } from '../engine/chatStore';
-import {
-  ExportOptions,
-  ExportProgress,
-  exportCurrentFramePng,
-  exportProjectAudioWav,
-  renderSegmentPreview,
-  runVideoExport,
-} from '../engine/exporter';
+import type { ExportOptions, ExportProgress } from '../engine/exporter';
 import { idbAllAssets, idbDelAsset, idbPutAsset } from '../engine/idb';
 import {
   ANIM_PRESETS,
@@ -540,17 +545,18 @@ async function extractVideoMeta(file: File): Promise<{
   // (MOV/MKV/odd codecs): probe gives real size/duration, decode gives audio.
   if (!v.videoWidth || !Number.isFinite(Number(v.duration)) || !audioBuf) {
     try {
-      const probe = await probeMedia(file);
+      const media = await loadMedia();
+      const probe = await media.probeMedia(file);
       if (probe) {
         if (probe.width) vw = probe.width;
         if (probe.height) vh = probe.height;
         if (probe.duration > 0) dur = Math.max(0.4, probe.duration);
         if ((!thumbUrl || !v.videoWidth) && probe.hasVideo) {
-          const frame = await grabFrame(file).catch(() => undefined);
+          const frame = await media.grabFrame(file).catch(() => undefined);
           if (frame) thumbUrl = makeThumbDataUrl(frame.canvas, frame.width, frame.height);
         }
         if (!audioBuf && probe.hasAudio) {
-          audioBuf = await decodeAudioTrack(file).catch(() => undefined);
+          audioBuf = await media.decodeAudioTrack(file).catch(() => undefined);
         }
       }
     } catch {}
@@ -3014,7 +3020,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       try {
-        const seg = await renderSegmentPreview({
+        const seg = await (await loadExporter()).renderSegmentPreview({
           project: nextProj,
           fxVault: nextVault,
           animVault: nextAnimVault,
@@ -3816,7 +3822,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setExportProgress({ pct: 0, status: 'Initializing...' });
 
     try {
-      const res = await runVideoExport({
+      const res = await (await loadExporter()).runVideoExport({
         project: projectRef.current,
         fxVault: fxVaultRef.current,
         animVault: animVaultRef.current,
@@ -3855,7 +3861,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const exportPng = useCallback(async () => {
     try {
-      const blob = await exportCurrentFramePng({
+      const blob = await (await loadExporter()).exportCurrentFramePng({
         project: projectRef.current,
         fxVault: fxVaultRef.current,
         animVault: animVaultRef.current,
@@ -3880,7 +3886,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const exportWav = useCallback(async () => {
     try {
-      const blob = await exportProjectAudioWav(projectRef.current, audioBufferCacheRef.current);
+      const blob = await (await loadExporter()).exportProjectAudioWav(projectRef.current, audioBufferCacheRef.current);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
