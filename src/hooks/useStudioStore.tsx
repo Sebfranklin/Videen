@@ -54,6 +54,7 @@ import {
   scanAssetSceneNote,
 } from '../engine/aiBridge';
 import { getAudioCtx, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
+import { decodeAudioTrack, grabFrame, probeMedia } from '../engine/mediabunnyMedia';
 import {
   idbDeleteCheckpointsForEntries,
   idbGetCheckpoint,
@@ -517,9 +518,9 @@ async function extractVideoMeta(file: File): Promise<{
       r();
     };
   });
-  const vw = v.videoWidth || 720;
-  const vh = v.videoHeight || 1280;
-  const dur = Math.max(0.4, Number(v.duration) || 4);
+  let vw = v.videoWidth || 720;
+  let vh = v.videoHeight || 1280;
+  let dur = Math.max(0.4, Number(v.duration) || 4);
   let thumbUrl = '';
   try {
     if (v.readyState >= 2) thumbUrl = makeThumbDataUrl(v, vw, vh);
@@ -529,6 +530,25 @@ async function extractVideoMeta(file: File): Promise<{
     const buf = await getAudioCtx().decodeAudioData(await file.arrayBuffer());
     if (buf?.duration > 0.05) audioBuf = buf;
   } catch {}
+  // Mediabunny fallback for containers the <video> element cannot read
+  // (MOV/MKV/odd codecs): probe gives real size/duration, decode gives audio.
+  if (!v.videoWidth || !Number.isFinite(Number(v.duration)) || !audioBuf) {
+    try {
+      const probe = await probeMedia(file);
+      if (probe) {
+        if (probe.width) vw = probe.width;
+        if (probe.height) vh = probe.height;
+        if (probe.duration > 0) dur = Math.max(0.4, probe.duration);
+        if ((!thumbUrl || !v.videoWidth) && probe.hasVideo) {
+          const frame = await grabFrame(file).catch(() => undefined);
+          if (frame) thumbUrl = makeThumbDataUrl(frame.canvas, frame.width, frame.height);
+        }
+        if (!audioBuf && probe.hasAudio) {
+          audioBuf = await decodeAudioTrack(file).catch(() => undefined);
+        }
+      }
+    } catch {}
+  }
   return { vw, vh, dur, thumbUrl, url, audioBuf };
 }
 
