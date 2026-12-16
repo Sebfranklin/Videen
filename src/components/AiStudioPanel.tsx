@@ -152,6 +152,17 @@ export const AiStudioPanel: React.FC = () => {
     el.scrollTop = el.scrollHeight;
   }, [chatLog.length, aiBusy, chatFullScreen, aiSubTab]);
 
+  // Mobile-first: on phones the split editor leaves the chat a cramped
+  // half-screen. Start in the full-screen chat overlay there (thumb-zone
+  // composer, full feed); exiting returns to the split editor.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640 && !chatFullScreen) {
+      setChatFullScreen(true);
+    }
+    // Mount-only: respect the user's later toggle choices.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!menuOpen) return;
     const onDown = (e: PointerEvent) => {
@@ -1091,7 +1102,7 @@ export const AiStudioPanel: React.FC = () => {
         <>
           {/* Auto-Scan Context & Active Provider Summary Line */}
           {(project.tracks.length > 0 || byok.provider === 'openai') && (
-            <div className="pt-2 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
+            <div className="pt-2 hidden sm:flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
               {project.tracks.length > 0 ? (
                 <span className="whitespace-nowrap">
                   Layout check: text fits at <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
@@ -1152,7 +1163,7 @@ export const AiStudioPanel: React.FC = () => {
           {/* Open Conversational Feed — Zero Nested Div Boxes */}
           <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-5">
             {chatLog.length === 0 ? (
-              <div className={`h-full flex flex-col justify-center mx-auto px-1 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
+              <div className={`min-h-full flex flex-col justify-center mx-auto px-1 py-6 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                   What would you like to make?
                 </h3>
