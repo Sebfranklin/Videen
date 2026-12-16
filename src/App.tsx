@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -18,18 +18,19 @@ import {
   Wand2,
 } from 'lucide-react';
 import { StudioProvider, useStudio } from './hooks/useStudioStore';
-import { AiStudioPanel } from './components/AiStudioPanel';
-import { CaptionsAudioPanel } from './components/CaptionsAudioPanel';
-import { ClipInspector } from './components/ClipInspector';
-import { ExportPanel } from './components/ExportPanel';
 import { GuideOverlay } from './components/GuideOverlay';
-import { MediaSelectView } from './components/MediaSelectView';
-import { Modals } from './components/Modals';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PreviewStage, StageLayoutMode } from './components/PreviewStage';
 import { ProjectsHub } from './components/ProjectsHub';
 import { TimelinePanel } from './components/TimelinePanel';
 import { TopBar } from './components/TopBar';
+
+const AiStudioPanel = lazy(() => import('./components/AiStudioPanel').then((m) => ({ default: m.AiStudioPanel })));
+const CaptionsAudioPanel = lazy(() => import('./components/CaptionsAudioPanel').then((m) => ({ default: m.CaptionsAudioPanel })));
+const ClipInspector = lazy(() => import('./components/ClipInspector').then((m) => ({ default: m.ClipInspector })));
+const ExportPanel = lazy(() => import('./components/ExportPanel').then((m) => ({ default: m.ExportPanel })));
+const MediaSelectView = lazy(() => import('./components/MediaSelectView').then((m) => ({ default: m.MediaSelectView })));
+const Modals = lazy(() => import('./components/Modals').then((m) => ({ default: m.Modals })));
 
 const SPLIT_LS_KEY = 'royalcut_split_v1';
 const DEFAULT_SPLIT_X = 58;
@@ -359,33 +360,35 @@ const EditorShell: React.FC = () => {
           )}
 
           {/* Active Tool / Timeline Content */}
-          {showInspector ? (
-            isSplitViewport ? (
-              <div className="flex flex-1 min-h-0 flex-col">
-                <ClipInspector inline />
-              </div>
-            ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
-                <TimelinePanel />
-                <div ref={mobileInspectorRef}>
-                  <ClipInspector />
+          <Suspense fallback={null}>
+            {showInspector ? (
+              isSplitViewport ? (
+                <div className="flex flex-1 min-h-0 flex-col">
+                  <ClipInspector inline />
                 </div>
+              ) : (
+                <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-2.5 py-2">
+                  <TimelinePanel />
+                  <div ref={mobileInspectorRef}>
+                    <ClipInspector />
+                  </div>
+                </div>
+              )
+            ) : (
+              <div
+                className={`flex-1 min-h-0 px-2.5 py-2 sm:p-4 ${
+                  editorPanel === 'ai' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto studio-scroll'
+                }`}
+              >
+                {editorPanel === 'timeline' && <TimelinePanel />}
+                {editorPanel === 'text' && <CaptionsAudioPanel initialSection="captions" />}
+                {editorPanel === 'audio' && <CaptionsAudioPanel initialSection="audio" />}
+                {editorPanel === 'overlay' && <CaptionsAudioPanel initialSection="overlays" />}
+                {editorPanel === 'ai' && <AiStudioPanel />}
+                {editorPanel === 'export' && <ExportPanel />}
               </div>
-            )
-          ) : (
-            <div
-              className={`flex-1 min-h-0 px-2.5 py-2 sm:p-4 ${
-                editorPanel === 'ai' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto studio-scroll'
-              }`}
-            >
-              {editorPanel === 'timeline' && <TimelinePanel />}
-              {editorPanel === 'text' && <CaptionsAudioPanel initialSection="captions" />}
-              {editorPanel === 'audio' && <CaptionsAudioPanel initialSection="audio" />}
-              {editorPanel === 'overlay' && <CaptionsAudioPanel initialSection="overlays" />}
-              {editorPanel === 'ai' && <AiStudioPanel />}
-              {editorPanel === 'export' && <ExportPanel />}
-            </div>
-          )}
+            )}
+          </Suspense>
 
           {/* Horizontally Scrollable Bottom Tool Dock (Reference Style — replaces static 4-tab bar) */}
           {!showInspector && editorPanel === 'timeline' && (
@@ -457,10 +460,11 @@ const StudioRouter: React.FC = () => {
   return (
     <>
       {screen === 'projects' && <ProjectsHub />}
-      {screen === 'picker' && <MediaSelectView />}
-      {screen === 'editor' && <EditorShell />}
-
-      <Modals />
+      <Suspense fallback={null}>
+        {screen === 'picker' && <MediaSelectView />}
+        {screen === 'editor' && <EditorShell />}
+        <Modals />
+      </Suspense>
       <GuideOverlay />
       <OfflineIndicator />
 

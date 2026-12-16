@@ -51,6 +51,14 @@ export function streamTargetFor(writable: FileSystemWritableFileStream) {
 
 const toSec = (us: number) => Math.max(0, us) / 1e6;
 
+function toUint8Array(src: AllowSharedBufferSource): Uint8Array {
+  if (src instanceof Uint8Array) return src;
+  if (ArrayBuffer.isView(src)) {
+    return new Uint8Array(src.buffer, src.byteOffset, src.byteLength).slice();
+  }
+  return new Uint8Array(src);
+}
+
 /**
  * Shared failure latch: packet-add rejections are recorded (first one wins),
  * every in-flight add is tracked so finalize can drain pending writes before
@@ -96,14 +104,19 @@ export class MbMP4Muxer {
   private audio: EncodedAudioPacketSource | null = null;
   private videoMeta: EncodedVideoChunkMetadata | null = null;
   private audioMeta: EncodedAudioChunkMetadata | null = null;
+  private videoCodecStr: string;
   private seq = 0;
 
   private subtitles: TextSubtitleSource | null = null;
+  private started: Promise<void>;
+  private videoChain: Promise<void>;
+  private audioChain: Promise<void>;
   private failure = new MuxFailure();
 
   constructor({
     width,
     height,
+    vCodec = 'avc1.640028',
     hasAudio = false,
     sampleRate = 48000,
     channels = 2,
@@ -113,6 +126,7 @@ export class MbMP4Muxer {
   }: {
     width: number;
     height: number;
+    vCodec?: string;
     hasAudio?: boolean;
     sampleRate?: number;
     channels?: number;
@@ -125,6 +139,7 @@ export class MbMP4Muxer {
     this.hasAudio = !!hasAudio;
     this.sampleRate = sampleRate || 48000;
     this.channels = channels || 2;
+    this.videoCodecStr = vCodec || 'avc1.640028';
 
     this.output = new Output({
       format: new Mp4OutputFormat(),
@@ -141,10 +156,12 @@ export class MbMP4Muxer {
       this.subtitles = new TextSubtitleSource('webvtt');
       this.output.addSubtitleTrack(this.subtitles, { languageCode: 'eng' });
     }
-    this.failure.track(this.output.start());
+    this.started = this.failure.track(this.output.start());
+    this.videoChain = this.started;
+    this.audioChain = this.started;
     if (this.subtitles && subtitlesVtt) {
       this.failure.track(
-        this.subtitles.add(subtitlesVtt).then(() => this.subtitles?.close())
+        this.started.then(() => this.subtitles!.add(subtitlesVtt)).then(() => this.subtitles?.close())
       );
     }
   }
@@ -156,20 +173,20 @@ export class MbMP4Muxer {
     isKey: boolean,
     desc?: AllowSharedBufferSource
   ): void {
-    const data =
-      raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
+    const data = toUint8Array(raw);
     const packet = new EncodedPacket(data, isKey ? 'key' : 'delta', toSec(tsUs), toSec(Math.max(1, durUs)), this.seq++);
     if (!this.videoMeta) {
       this.videoMeta = {
         decoderConfig: {
-          codec: 'avc1.640028',
+          codec: this.videoCodecStr,
           codedWidth: this.width,
           codedHeight: this.height,
-          description: desc ? new Uint8Array(desc as ArrayBuffer) : undefined,
+          description: desc ? toUint8Array(desc) : undefined,
         },
       } as EncodedVideoChunkMetadata;
     }
-    this.failure.track(this.video.add(packet, this.videoMeta));
+    const meta = this.videoMeta;
+    this.videoChain = this.failure.track(this.videoChain.then(() => this.video.add(packet, meta)));
   }
 
   addAudioSample(
@@ -179,8 +196,7 @@ export class MbMP4Muxer {
     desc?: AllowSharedBufferSource
   ): void {
     if (!this.audio) return;
-    let data =
-      raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
+    let data = toUint8Array(raw);
     if (data.length > 7 && data[0] === 0xff && (data[1] & 0xf0) === 0xf0) {
       data = data.subarray(data[1] & 1 ? 7 : 9);
     }
@@ -192,11 +208,13 @@ export class MbMP4Muxer {
           codec: 'mp4a.40.2',
           numberOfChannels: this.channels,
           sampleRate: this.sampleRate,
-          description: desc ? new Uint8Array(desc as ArrayBuffer) : undefined,
+          description: desc ? toUint8Array(desc) : undefined,
         },
       } as EncodedAudioChunkMetadata;
     }
-    this.failure.track(this.audio.add(packet, this.audioMeta));
+    const meta = this.audioMeta;
+    const audio = this.audio;
+    this.audioChain = this.failure.track(this.audioChain.then(() => audio.add(packet, meta)));
   }
 
   /** True when this muxer streamed straight to a file instead of memory. */
@@ -206,13 +224,12 @@ export class MbMP4Muxer {
 
   async finalizeBlob(): Promise<Blob | null> {
     await this.failure.drain();
-    this.video.close();
-    this.audio?.close();
     if (this.failure.error) {
-      // Abort the partial file/stream instead of leaving it behind.
       await this.output.cancel().catch(() => {});
       this.failure.throwIfFailed();
     }
+    this.video.close();
+    this.audio?.close();
     await this.output.finalize();
     this.failure.throwIfFailed();
     if (this.streamedToDisk) return null;
@@ -239,9 +256,13 @@ export class MbWebMMuxer {
   private videoMeta: EncodedVideoChunkMetadata | null = null;
   private audioMeta: EncodedAudioChunkMetadata | null = null;
   private videoCodec: VideoCodec;
+  private videoCodecStr: string;
   private seq = 0;
 
   private subtitles: TextSubtitleSource | null = null;
+  private started: Promise<void>;
+  private videoChain: Promise<void>;
+  private audioChain: Promise<void>;
   private failure = new MuxFailure();
 
   constructor({
@@ -270,7 +291,10 @@ export class MbWebMMuxer {
     this.hasAudio = !!hasAudio;
     this.sampleRate = sampleRate || 48000;
     this.channels = channels || 2;
-    this.videoCodec = (vCodec === 'V_VP9' ? 'vp9' : 'vp8') as VideoCodec;
+    const isVp9 = vCodec === 'V_VP9' || vCodec.startsWith('vp09') || vCodec === 'vp9';
+    this.videoCodec = (isVp9 ? 'vp9' : 'vp8') as VideoCodec;
+    this.videoCodecStr =
+      vCodec && !vCodec.startsWith('V_') ? vCodec : isVp9 ? 'vp09.00.10.08' : 'vp8';
 
     this.output = new Output({
       format: new WebMOutputFormat(),
@@ -287,10 +311,12 @@ export class MbWebMMuxer {
       this.subtitles = new TextSubtitleSource('webvtt');
       this.output.addSubtitleTrack(this.subtitles, { languageCode: 'eng' });
     }
-    this.failure.track(this.output.start());
+    this.started = this.failure.track(this.output.start());
+    this.videoChain = this.started;
+    this.audioChain = this.started;
     if (this.subtitles && subtitlesVtt) {
       this.failure.track(
-        this.subtitles.add(subtitlesVtt).then(() => this.subtitles?.close())
+        this.started.then(() => this.subtitles!.add(subtitlesVtt)).then(() => this.subtitles?.close())
       );
     }
   }
@@ -302,20 +328,20 @@ export class MbWebMMuxer {
     isKey: boolean,
     desc?: AllowSharedBufferSource
   ): void {
-    const data =
-      raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
+    const data = toUint8Array(raw);
     const packet = new EncodedPacket(data, isKey ? 'key' : 'delta', toSec(tsUs), toSec(Math.max(1, durUs)), this.seq++);
     if (!this.videoMeta) {
       this.videoMeta = {
         decoderConfig: {
-          codec: this.videoCodec === 'vp9' ? 'vp09.00.31.08' : 'vp8',
+          codec: this.videoCodecStr,
           codedWidth: this.width,
           codedHeight: this.height,
-          description: desc ? new Uint8Array(desc as ArrayBuffer) : undefined,
+          description: desc ? toUint8Array(desc) : undefined,
         },
       } as EncodedVideoChunkMetadata;
     }
-    this.failure.track(this.video.add(packet, this.videoMeta));
+    const meta = this.videoMeta;
+    this.videoChain = this.failure.track(this.videoChain.then(() => this.video.add(packet, meta)));
   }
 
   addAudioSample(
@@ -325,8 +351,7 @@ export class MbWebMMuxer {
     desc?: AllowSharedBufferSource
   ): void {
     if (!this.audio) return;
-    const data =
-      raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
+    const data = toUint8Array(raw);
     if (!data.length) return;
     const packet = new EncodedPacket(data, 'key', toSec(tsUs), toSec(Math.max(1, durUs)), this.seq++);
     if (!this.audioMeta) {
@@ -335,11 +360,13 @@ export class MbWebMMuxer {
           codec: 'opus',
           numberOfChannels: this.channels,
           sampleRate: this.sampleRate,
-          description: desc ? new Uint8Array(desc as ArrayBuffer) : undefined,
+          description: desc ? toUint8Array(desc) : undefined,
         },
       } as EncodedAudioChunkMetadata;
     }
-    this.failure.track(this.audio.add(packet, this.audioMeta));
+    const meta = this.audioMeta;
+    const audio = this.audio;
+    this.audioChain = this.failure.track(this.audioChain.then(() => audio.add(packet, meta)));
   }
 
   /** True when this muxer streamed straight to a file instead of memory. */
@@ -349,12 +376,12 @@ export class MbWebMMuxer {
 
   async finalizeBlob(): Promise<Blob | null> {
     await this.failure.drain();
-    this.video.close();
-    this.audio?.close();
     if (this.failure.error) {
       await this.output.cancel().catch(() => {});
       this.failure.throwIfFailed();
     }
+    this.video.close();
+    this.audio?.close();
     await this.output.finalize();
     this.failure.throwIfFailed();
     if (this.streamedToDisk) return null;

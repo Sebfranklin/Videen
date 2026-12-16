@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -89,6 +89,12 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     if (!playingStateRef.current) renderFrameNow();
   }, [canvasRef, project.meta.ratio, renderFrameNow, stackedFullWidth]);
 
+  const [rw, rh] = RATIOS[project.meta.ratio || '9:16'];
+
+  useLayoutEffect(() => {
+    fitCanvas();
+  }, [fitCanvas, rw, rh, compactStage, focusMode, customViewportDvh]);
+
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
@@ -116,8 +122,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       d.captions.style.y = nextY;
     }, false);
   };
-
-  const [rw, rh] = RATIOS[project.meta.ratio || '9:16'];
 
   const stageSectionClass = focusMode
     ? 'fixed inset-0 z-[55]'

@@ -718,7 +718,7 @@ export const AiStudioPanel: React.FC = () => {
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Built-in spatial &amp; anti-slop craft rules stay active; your local markdown skills layer on top.
+              Built-in Cinetic director, spatial &amp; anti-slop craft rules stay active; your local markdown skills layer on top.
             </p>
             <div className="flex items-center gap-3 shrink-0">
               <button

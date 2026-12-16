@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wordsToCaptionItems } from '../whistleStt';
-import { extractStreamDelta } from '../aiBridge';
+import { audioBufferToPcm16k, wordsToCaptionItems } from '../whistleStt';
+import { DEFAULT_SKILLS, buildSystemSkillPrompt, extractStreamDelta } from '../aiBridge';
 import { captionsToVtt } from '../exporter';
 import { buildProjectZip, parseProjectZip, unzipStore, zipStore } from '../projectZip';
 import { cutSilences, findSilenceGaps } from '../silenceCut';
@@ -212,4 +212,45 @@ test('wordsToCaptionItems trims surrounding whitespace', () => {
   assert.equal(items[0].text, 'hello world');
   assert.equal(items[0].start, 1);
   assert.equal(items[0].end, 2);
+});
+
+test('extractStreamDelta parses Gemini candidates parts while skipping thoughts', () => {
+  assert.equal(
+    extractStreamDelta({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: 'internal reasoning', thought: true },
+              { text: 'Hello ' },
+              { text: 'world' },
+            ],
+          },
+        },
+      ],
+    }),
+    'Hello world'
+  );
+});
+
+test('DEFAULT_SKILLS and buildSystemSkillPrompt install Cinetic director skill', () => {
+  const cinetic = DEFAULT_SKILLS.find((s) => s.id === 'skill_cinetic');
+  assert.ok(cinetic);
+  assert.equal(cinetic.name, 'cinetic.md');
+  assert.equal(cinetic.enabled, true);
+  const prompt = buildSystemSkillPrompt(DEFAULT_SKILLS);
+  assert.ok(prompt.includes('Cinetic'));
+  assert.ok(prompt.includes('Joins That Carry'));
+  assert.ok(prompt.includes('Type as an Event'));
+  assert.ok(prompt.includes('One World'));
+  assert.ok(prompt.includes('cinetic.md'));
+});
+
+test('audioBufferToPcm16k downsamples stereo 48kHz buffers to mono 16kHz', () => {
+  const sr = 48000;
+  const samples = Array.from({ length: sr / 10 }, () => 0.5);
+  const pcm = audioBufferToPcm16k(fakeBuffer(samples, 2, sr));
+  assert.equal(pcm.length, 1600);
+  assert.ok(Math.abs(pcm[0] - 0.5) < 1e-5);
+  assert.ok(Math.abs(pcm[pcm.length - 1] - 0.5) < 1e-5);
 });

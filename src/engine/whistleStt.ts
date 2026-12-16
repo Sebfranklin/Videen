@@ -24,19 +24,40 @@ export interface WhistleModelState {
 }
 
 const CACHE_NAME = 'videen-whistle-v1';
+const CACTUS_CACHE_PREFIX = 'cactus-needle-';
 const MAX_CHUNK_SEC = 28;
 const CHUNK_OVERLAP_SEC = 1.5;
 
 let whistlePromise: Promise<Whistle> | null = null;
 let modelState: WhistleModelState = { status: 'idle', progress: 0, loaded: 0 };
 const stateListeners = new Set<(s: WhistleModelState) => void>();
+let cacheProbeStarted = false;
+
+async function probeWhistleCache(): Promise<void> {
+  if (cacheProbeStarted || typeof caches === 'undefined' || modelState.status !== 'idle') return;
+  cacheProbeStarted = true;
+  try {
+    const keys = await caches.keys();
+    for (const k of keys) {
+      if (!k.startsWith(CACTUS_CACHE_PREFIX)) continue;
+      const cache = await caches.open(k);
+      const reqs = await cache.keys();
+      if (reqs.some((r) => /whistle|\.cact/i.test(r.url))) {
+        if (modelState.status === 'idle') setModelState({ status: 'cached', progress: 100 });
+        return;
+      }
+    }
+  } catch {}
+}
 
 export function getWhistleModelState(): WhistleModelState {
+  void probeWhistleCache();
   return modelState;
 }
 
 export function subscribeWhistleModelState(fn: (s: WhistleModelState) => void): () => void {
   stateListeners.add(fn);
+  void probeWhistleCache();
   return () => stateListeners.delete(fn);
 }
 
@@ -93,37 +114,62 @@ export async function downloadWhistleModel(onProgress?: (p: DownloadProgress) =>
 
 export function clearWhistleCache(): void {
   whistlePromise = null;
+  cacheProbeStarted = true;
   setModelState({ status: 'idle', progress: 0, loaded: 0, error: undefined });
   if (typeof caches !== 'undefined') {
-    caches.delete(CACHE_NAME).catch(() => {});
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k === CACHE_NAME || k.startsWith(CACTUS_CACHE_PREFIX))
+            .map((k) => caches.delete(k))
+        )
+      )
+      .catch(() => {});
   }
 }
 
-async function decodeToPcm16k(blob: Blob): Promise<Float32Array> {
-  const ctx = new AudioContext({ sampleRate: 16000 });
-  try {
-    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
-    if (buf.sampleRate === 16000 && buf.numberOfChannels === 1) return buf.getChannelData(0);
-    const len = Math.ceil(buf.duration * 16000);
-    const out = new Float32Array(len);
-    const ratio = buf.sampleRate / 16000;
-    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-      const data = buf.getChannelData(ch);
-      for (let i = 0; i < len; i++) {
-        const src = Math.min(data.length - 1, Math.floor(i * ratio));
-        out[i] += data[src] / buf.numberOfChannels;
-      }
+export function audioBufferToPcm16k(buf: AudioBuffer): Float32Array {
+  if (buf.sampleRate === 16000 && buf.numberOfChannels === 1) return buf.getChannelData(0);
+  const len = Math.max(1, Math.ceil(buf.duration * 16000));
+  const out = new Float32Array(len);
+  const ratio = buf.sampleRate / 16000;
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const src = Math.min(data.length - 1, Math.floor(i * ratio));
+      out[i] += data[src] / buf.numberOfChannels;
     }
-    return out;
-  } finally {
-    ctx.close().catch(() => {});
   }
+  return out;
+}
+
+async function decodeToPcm16k(blob: Blob): Promise<Float32Array | null> {
+  if (typeof AudioContext !== 'undefined') {
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    try {
+      const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+      if (buf?.duration > 0) return audioBufferToPcm16k(buf);
+    } catch {
+    } finally {
+      ctx.close().catch(() => {});
+    }
+  }
+  // Mediabunny fallback for MKV/MOV/containers Web Audio cannot demux directly
+  try {
+    const { decodeAudioTrack } = await import('./mediabunnyMedia');
+    const mbBuf = await decodeAudioTrack(blob);
+    if (mbBuf && mbBuf.duration > 0) return audioBufferToPcm16k(mbBuf);
+  } catch {}
+  return null;
 }
 
 export async function transcribeAudioWithTimestamps(
   audio: AudioSource,
   options?: {
     language?: SpeechLanguage;
+    predecoded?: AudioBuffer;
     onProgress?: (pct: number) => void;
     /** 'download' while the 17MB model arrives (0-50%), then 'inference' (50-100%). */
     onPhase?: (phase: 'download' | 'inference') => void;
@@ -146,58 +192,61 @@ export async function transcribeAudioWithTimestamps(
   }
   options?.onPhase?.('inference');
 
-  if (typeof Blob !== 'undefined' && audio instanceof Blob) {
-    const pcm = await decodeToPcm16k(audio).catch(() => null);
-    if (pcm) {
-      const totalSec = pcm.length / 16000;
-      const allWords: TranscriptWordItem[] = [];
-      const texts: string[] = [];
-      let language: SpeechLanguage | '' = '';
-      if (totalSec <= MAX_CHUNK_SEC) {
+  const pcm = options?.predecoded
+    ? audioBufferToPcm16k(options.predecoded)
+    : typeof Blob !== 'undefined' && audio instanceof Blob
+      ? await decodeToPcm16k(audio).catch(() => null)
+      : null;
+
+  if (pcm) {
+    const totalSec = pcm.length / 16000;
+    const allWords: TranscriptWordItem[] = [];
+    const texts: string[] = [];
+    let language: SpeechLanguage | '' = '';
+    if (totalSec <= MAX_CHUNK_SEC) {
+      const res = await whistle.transcribe(
+        { samples: pcm, sampleRate: 16000 },
+        { language: options?.language, wordTimestamps: true }
+      );
+      language = res.language;
+      texts.push(res.text);
+      (res.words || []).forEach((w: TranscriptWord) =>
+        allWords.push({ word: w.word, start: w.start, end: w.end, probability: w.probability })
+      );
+      options?.onProgress?.(100);
+    } else {
+      const step = MAX_CHUNK_SEC - CHUNK_OVERLAP_SEC;
+      const starts: number[] = [];
+      for (let s = 0; s < totalSec; s += step) starts.push(s);
+      for (let i = 0; i < starts.length; i++) {
+        const startSec = starts[i];
+        const from = Math.floor(startSec * 16000);
+        const to = Math.min(pcm.length, Math.floor((startSec + MAX_CHUNK_SEC) * 16000));
+        const slice = pcm.slice(from, to);
         const res = await whistle.transcribe(
-          { samples: pcm, sampleRate: 16000 },
+          { samples: slice, sampleRate: 16000 },
           { language: options?.language, wordTimestamps: true }
         );
-        language = res.language;
+        if (!language) language = res.language;
         texts.push(res.text);
-        (res.words || []).forEach((w: TranscriptWord) =>
-          allWords.push({ word: w.word, start: w.start, end: w.end, probability: w.probability })
-        );
-        options?.onProgress?.(100);
-      } else {
-        const step = MAX_CHUNK_SEC - CHUNK_OVERLAP_SEC;
-        const starts: number[] = [];
-        for (let s = 0; s < totalSec; s += step) starts.push(s);
-        for (let i = 0; i < starts.length; i++) {
-          const startSec = starts[i];
-          const from = Math.floor(startSec * 16000);
-          const to = Math.min(pcm.length, Math.floor((startSec + MAX_CHUNK_SEC) * 16000));
-          const slice = pcm.slice(from, to);
-          const res = await whistle.transcribe(
-            { samples: slice, sampleRate: 16000 },
-            { language: options?.language, wordTimestamps: true }
-          );
-          if (!language) language = res.language;
-          texts.push(res.text);
-          (res.words || []).forEach((w: TranscriptWord) => {
-            const ws = w.start + startSec;
-            const we = w.end + startSec;
-            if (i > 0 && ws < startSec + CHUNK_OVERLAP_SEC) return;
-            allWords.push({ word: w.word, start: Number(ws.toFixed(3)), end: Number(we.toFixed(3)), probability: w.probability });
-          });
-          options?.onProgress?.(50 + Math.round((((i + 1) / starts.length) * 100) / 2));
-        }
+        (res.words || []).forEach((w: TranscriptWord) => {
+          const ws = w.start + startSec;
+          const we = w.end + startSec;
+          if (i > 0 && ws < startSec + CHUNK_OVERLAP_SEC) return;
+          allWords.push({ word: w.word, start: Number(ws.toFixed(3)), end: Number(we.toFixed(3)), probability: w.probability });
+        });
+        options?.onProgress?.(50 + Math.round((((i + 1) / starts.length) * 100) / 2));
       }
-      allWords.sort((a, b) => a.start - b.start);
-      return {
-        text: texts.join(' ').replace(/\s+/g, ' ').trim(),
-        language,
-        durationInSeconds: totalSec,
-        words: allWords,
-        timeToFirstTokenMs: 0,
-        tokensPerSecond: 0,
-      };
     }
+    allWords.sort((a, b) => a.start - b.start);
+    return {
+      text: texts.join(' ').replace(/\s+/g, ' ').trim(),
+      language,
+      durationInSeconds: totalSec,
+      words: allWords,
+      timeToFirstTokenMs: 0,
+      tokensPerSecond: 0,
+    };
   }
 
   const res = await whistle.transcribe(audio, { language: options?.language, wordTimestamps: true });

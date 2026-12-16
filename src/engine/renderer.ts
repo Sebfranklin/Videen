@@ -137,6 +137,12 @@ const hashRand = (n: number) => {
 
 const wrapCache = new Map<string, string[]>();
 
+export function clearRendererTextCaches(): void {
+  wrapCache.clear();
+  overlayLayoutCache.clear();
+  captionLayoutCache.clear();
+}
+
 function wrapLines(ctx: CanvasRenderingContext2D, txt: string, maxW: number, maxL = 4): string[] {
   const key = `${ctx.font}|${Math.round(maxW)}|${maxL}|${txt}`;
   const hit = wrapCache.get(key);
@@ -352,7 +358,7 @@ function drawProceduralCard(
   if (!rawHeadline && !rawSub && !rawBadge) return;
 
   const { s, heightScale, marginX } = getResponsiveMetrics(w, h);
-  const evalT = pausedPreview && lt < 0.08 ? Math.min(dur, 0.55) : lt;
+  const evalT = pausedPreview ? Math.max(lt, Math.min(dur, 0.65)) : lt;
   const rem = Math.max(0, dur - lt);
   const exitMul = !pausedPreview && dur > 0.45 && rem < 0.16 ? Math.max(0, rem / 0.16) : 1;
 
@@ -755,7 +761,7 @@ function drawOverlays(
     // Arrive slow (expoOut / spring), leave clean (easeIn fade/slide out)
     const anim = ov.anim || 'springLand';
     const rawEl = Math.max(0, t - ovStart);
-    const el = pausedPreview && rawEl < 0.08 ? 0.35 : rawEl;
+    const el = pausedPreview ? Math.max(rawEl, 0.35) : rawEl;
     const rem = Math.max(0, ovEnd - t);
     const enterDur = anim === 'none' ? 0.001 : 0.32;
     const exitDur = anim === 'none' || ovEnd >= 900 ? 0 : 0.2;
@@ -924,8 +930,8 @@ function drawCaptions(
   if (!act?.text) return;
   const { s, heightScale, marginY } = getResponsiveMetrics(w, h);
   const rawEl = Math.max(0, t - act.start);
-  // Keep captions visible when paused right on a caption boundary (e.g. t = 0)
-  const el = pausedPreview && rawEl < 0.08 ? 0.25 : rawEl;
+  // Keep captions visible when paused anywhere in their entrance window
+  const el = pausedPreview ? Math.max(rawEl, 0.25) : rawEl;
   const pr = Math.max(0, Math.min(1, rawEl / Math.max(0.1, act.end - act.start)));
   let sc = 1;
   let al = 1;
@@ -938,7 +944,7 @@ function drawCaptions(
     al = e;
   }
   const rem = Math.max(0, act.end - t);
-  if (!pausedPreview || rem >= 0.05) {
+  if (!pausedPreview) {
     al *= Math.min(1, rem / 0.12);
   }
   const fam = st.font || '"DM Sans", sans-serif';
@@ -1151,7 +1157,7 @@ export async function drawSceneFrame(
     ctx.font = `600 ${Math.round((22 * Math.min(w, h)) / 720)}px "DM Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('Add photos, video, or load a starter template', w / 2, h / 2);
-    drawOverlays(ctx, project, w, h, Math.max(0, t));
+    drawOverlays(ctx, project, w, h, Math.max(0, t), pausedPreview);
     drawCaptions(ctx, project, w, h, Math.max(0, t), pausedPreview);
     return { curIndex: -1 };
   }
@@ -1182,7 +1188,7 @@ export async function drawSceneFrame(
         ctx.drawImage(tailCan, xs, ys);
         ctx.restore();
       } else {
-        await renderTrackVisual(ctx, project, prev, prev.dur, w, h, getD, al, xs, ys, sc, false, animVault, rotDeg);
+        await renderTrackVisual(ctx, project, prev, prev.dur, w, h, getD, al, xs, ys, sc, pausedPreview, animVault, rotDeg);
       }
     };
     if (tr.type === 'custom' && customTDef) {
@@ -1202,7 +1208,7 @@ export async function drawSceneFrame(
 
       ctx.save();
       applyCustomClipMask(ctx, customTDef.clipShape, w, h, tp);
-      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, nAl, nX, nY, nSc, false, animVault, nRot);
+      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, nAl, nX, nY, nSc, pausedPreview, animVault, nRot);
       ctx.restore();
 
       if (customTDef.flashPeak && customTDef.flashPeak > 0.01) {
@@ -1217,18 +1223,18 @@ export async function drawSceneFrame(
       }
     } else if (tr.type === 'fade') {
       await dP(1 - tp, 0, 0, 1);
-      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, tp, 0, 0, 1, false, animVault);
+      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, tp, 0, 0, 1, pausedPreview, animVault);
     } else if (tr.type === 'slideLeft') {
       await dP(1, -w * tp, 0, 1);
-      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, 1, w * (1 - tp), 0, 1, false, animVault);
+      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, 1, w * (1 - tp), 0, 1, pausedPreview, animVault);
     } else if (tr.type === 'wipeUp') {
       await dP(1, 0, -h * tp, 1);
-      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, 1, 0, h * (1 - tp), 1, false, animVault);
+      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, 1, 0, h * (1 - tp), 1, pausedPreview, animVault);
     } else if (tr.type === 'zoom') {
       await dP(1 - tp, 0, 0, 1 + tp * 0.25);
-      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, tp, 0, 0, 0.85 + 0.15 * tp, false, animVault);
+      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, tp, 0, 0, 0.85 + 0.15 * tp, pausedPreview, animVault);
     } else if (tr.type === 'flash') {
-      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, 1, 0, 0, 1, false, animVault);
+      await renderTrackVisual(ctx, project, sp, lt, w, h, getD, 1, 0, 0, 1, pausedPreview, animVault);
       ctx.fillStyle = `rgba(255,255,255,${1 - tp})`;
       ctx.fillRect(0, 0, w, h);
     } else {

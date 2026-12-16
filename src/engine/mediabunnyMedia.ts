@@ -88,12 +88,25 @@ export async function decodeAudioTrack(blob: Blob): Promise<AudioBuffer | undefi
     }
     if (!chunks.length || !sampleRate) return undefined;
     const totalFrames = chunks.reduce((n, b) => n + b.length, 0);
-    const Ctx: typeof AudioContext | undefined =
-      typeof window !== 'undefined'
-        ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-        : undefined;
-    if (!Ctx) return undefined;
-    const out = new Ctx().createBuffer(channels, totalFrames, sampleRate);
+    let out: AudioBuffer | undefined;
+    if (typeof AudioBuffer !== 'undefined') {
+      try {
+        out = new AudioBuffer({ numberOfChannels: channels, length: totalFrames, sampleRate });
+      } catch {}
+    }
+    if (!out) {
+      const Ctx: typeof AudioContext | undefined =
+        typeof window !== 'undefined'
+          ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          : undefined;
+      if (!Ctx) return undefined;
+      const tmpCtx = new Ctx();
+      try {
+        out = tmpCtx.createBuffer(channels, totalFrames, sampleRate);
+      } finally {
+        tmpCtx.close().catch(() => {});
+      }
+    }
     let offset = 0;
     for (const buf of chunks) {
       for (let ch = 0; ch < channels; ch++) {

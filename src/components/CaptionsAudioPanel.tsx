@@ -100,8 +100,23 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   }, []);
 
   const capDirtyRef = useRef(false);
+  const capDraftRef = useRef(capDraft);
+  capDraftRef.current = capDraft;
+  const totalDurRef = useRef(totalDuration);
+  totalDurRef.current = totalDuration;
+  const updateProjectRef = useRef(updateProject);
+  updateProjectRef.current = updateProject;
   const voiceInputRef = useRef<HTMLInputElement | null>(null);
   const bgmInputRef = useRef<HTMLInputElement | null>(null);
+
+  const flushCaptionDraft = () => {
+    if (!capDirtyRef.current) return;
+    capDirtyRef.current = false;
+    const items = parseCaptionText(capDraftRef.current, totalDurRef.current);
+    updateProjectRef.current((d) => {
+      d.captions.items = items;
+    }, false);
+  };
 
   useEffect(() => {
     if (!capDirtyRef.current) {
@@ -111,18 +126,21 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
     }
   }, [project.captions.items]);
 
-  // Live-sync edited captions to video canvas automatically without requiring a tap
+  // Live-sync edited captions to video canvas quickly without requiring blur/touch
   useEffect(() => {
     if (!capDirtyRef.current) return;
     const timer = window.setTimeout(() => {
-      const items = parseCaptionText(capDraft, totalDuration);
-      updateProject((d) => {
-        d.captions.items = items;
-      }, false);
-      capDirtyRef.current = false;
-    }, 350);
+      flushCaptionDraft();
+    }, 80);
     return () => window.clearTimeout(timer);
-  }, [capDraft, totalDuration, updateProject]);
+  }, [capDraft, totalDuration]);
+
+  // Flush unsaved caption typing if the panel unmounts before debounce fires
+  useEffect(() => {
+    return () => {
+      flushCaptionDraft();
+    };
+  }, []);
 
   const voice = project.audio.voice;
   const bgm = project.audio.bgm;
@@ -210,7 +228,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
       notify('Write your caption lines in the box first', true);
       return;
     }
-    const tot = voiceWin ? Math.min(totalDuration, voiceWin.offset + voiceWin.tlDur) : totalDuration;
+    const rawTot = voiceWin ? Math.min(totalDuration, voiceWin.offset + voiceWin.tlDur) : totalDuration;
+    const tot = rawTot > 0 ? rawTot : lines.length * 2.4;
     const sp = tot / lines.length;
     const items = lines.map((text, i) => ({
       id: 'c' + (i + 1),
@@ -325,10 +344,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
   const handleAutoTranscribe = async () => {
     const assetId =
       project.audio.voice?.asset ||
+      project.tracks.find((t) => t.type === 'video' && t.asset && assetMetaMap.get(t.asset)?.hasAudio)?.asset ||
       project.audio.bgm?.asset ||
       project.tracks.find((t) => t.type === 'video' && t.asset)?.asset;
     const audioBlob = assetId ? assets.find((a) => a.id === assetId)?.blob : undefined;
-    if (!audioBlob) {
+    const predecoded = assetId ? audioBufferCache.get(assetId) : undefined;
+    if (!audioBlob && !predecoded) {
       notify('Add a voiceover, audio, or video clip first', true);
       return;
     }
@@ -336,7 +357,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
     setSttPct(0);
     setSttPhase(whistleState.status === 'cached' ? 'inference' : 'download');
     try {
-      const res = await transcribeAudioWithTimestamps(audioBlob, {
+      const res = await transcribeAudioWithTimestamps(audioBlob || new Blob(), {
+        predecoded,
         onProgress: (pct) => setSttPct(pct),
         onPhase: (phase) => setSttPhase(phase),
       });
@@ -354,6 +376,9 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
         if (res.words?.length) d.captions.transcriptWords = res.words;
         if (res.text.trim()) d.captions.transcriptText = res.text.trim();
       });
+      if (items[0].start > playhead && items[0].start <= Math.max(0.5, totalDuration)) {
+        seek(items[0].start);
+      }
       notify(
         `Transcribed ${items.length} caption${items.length === 1 ? '' : 's'} with Whistle${res.words?.length ? ` (${res.words.length} timed words saved for the AI)` : ''}`
       );
@@ -456,13 +481,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             setCapDraft(e.target.value);
           }}
           onBlur={() => {
-            if (capDirtyRef.current) {
-              capDirtyRef.current = false;
-              const items = parseCaptionText(capDraft, totalDuration);
-              updateProject((d) => {
-                d.captions.items = items;
-              }, false);
-            }
+            flushCaptionDraft();
           }}
           placeholder={'One line per sentence, or 00:00.0 | First line'}
           className="w-full p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs sm:text-sm font-mono-tabular text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500"

@@ -422,6 +422,7 @@ export async function runVideoExport(params: {
     if (mode && vCfg) {
       let vEnc: VideoEncoder | null = null;
       let aEnc: AudioEncoder | null = null;
+      let mux: MbMP4Muxer | MbWebMMuxer | null = null;
       try {
         const isM = mode === 'mp4';
         mime = isM ? 'video/mp4' : 'video/webm';
@@ -432,10 +433,11 @@ export async function runVideoExport(params: {
         const suggested = `${(project.meta.title || 'videen').replace(/[^\w-]+/g, '_')}.${ext}`;
         const writable = canStreamToDisk() ? await pickSaveWritable(suggested) : null;
         if (writable) onNotify('Streaming your video straight to the file you picked…');
-        const mux = isM
+        mux = isM
           ? new MbMP4Muxer({
               width: outW,
               height: outH,
+              vCodec: vCfg.codec,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
@@ -446,7 +448,7 @@ export async function runVideoExport(params: {
           : new MbWebMMuxer({
               width: outW,
               height: outH,
-              vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
+              vCodec: vCfg.codec,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
@@ -454,6 +456,7 @@ export async function runVideoExport(params: {
               subtitlesVtt: captionsToVtt(project.captions.items) || undefined,
               writable,
             });
+        const activeMux = mux;
         if (mixed && !aCfg) onNotify(`${ext.toUpperCase()} audio encoder unavailable; exporting silent`);
 
         let eEnc: unknown = null;
@@ -461,7 +464,7 @@ export async function runVideoExport(params: {
           output: (c, m) => {
             const b = new Uint8Array(c.byteLength);
             c.copyTo(b);
-            mux.addVideoSample(
+            activeMux.addVideoSample(
               b,
               c.timestamp,
               c.duration || Math.round(1e6 / fps),
@@ -480,7 +483,7 @@ export async function runVideoExport(params: {
             output: (c, m) => {
               const b = new Uint8Array(c.byteLength);
               c.copyTo(b);
-              mux.addAudioSample(b, c.timestamp, c.duration || 21333, m?.decoderConfig?.description);
+              activeMux.addAudioSample(b, c.timestamp, c.duration || 21333, m?.decoderConfig?.description);
             },
             error: (e) => {
               eEnc = e;
@@ -562,6 +565,9 @@ export async function runVideoExport(params: {
         } catch {}
         try {
           if (aEnc && aEnc.state !== 'closed') aEnc.close();
+        } catch {}
+        try {
+          await mux?.cancel();
         } catch {}
         if ((encErr as Error)?.message === 'Export cancelled') throw encErr;
         // Fall through cleanly to MediaRecorder if hardware WebCodecs failed mid-flight
@@ -849,6 +855,7 @@ export async function renderSegmentPreview(params: {
           ? new MbMP4Muxer({
               width: outW,
               height: outH,
+              vCodec: vCfg.codec,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,
@@ -858,7 +865,7 @@ export async function renderSegmentPreview(params: {
           : new MbWebMMuxer({
               width: outW,
               height: outH,
-              vCodec: vCfg.codec.startsWith('vp8') ? 'V_VP8' : 'V_VP9',
+              vCodec: vCfg.codec,
               hasAudio: hasMuxAudio,
               sampleRate: aSr,
               channels: aCh,

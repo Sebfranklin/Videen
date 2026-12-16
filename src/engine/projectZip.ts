@@ -3,6 +3,8 @@
 // Reading supports STORE entries only, which is exactly what we write; the
 // plain .json backup remains the human-editable escape hatch.
 
+import type { AssetMeta } from '../types/studio';
+
 export interface ZipEntry {
   name: string;
   data: Uint8Array;
@@ -174,4 +176,30 @@ export async function parseProjectZip(data: Uint8Array): Promise<ProjectBundle> 
     });
   }
   return { project, assets };
+}
+
+export function bundleAssetToMeta(entry: ProjectBundle['assets'][number]): AssetMeta {
+  const m = entry.meta || {};
+  const mime = String(m.mime || entry.blob.type || 'application/octet-stream');
+  const rawType = m.type;
+  const type: AssetMeta['type'] =
+    rawType === 'image' || rawType === 'video' || rawType === 'audio'
+      ? rawType
+      : mime.startsWith('image/')
+      ? 'image'
+      : mime.startsWith('audio/')
+      ? 'audio'
+      : 'video';
+  return {
+    id: entry.id,
+    type,
+    name: String(m.name || entry.id),
+    mime,
+    blob: entry.blob,
+    width: Number(m.width || 0),
+    height: Number(m.height || 0),
+    duration: Number(m.duration || 0),
+    thumbUrl: '',
+    hasAudio: Boolean(m.hasAudio ?? type === 'audio'),
+  };
 }

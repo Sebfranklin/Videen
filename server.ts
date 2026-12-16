@@ -452,36 +452,58 @@ async function startServer() {
         },
       });
 
-      const b64 =
-        typeof imageDataUrl === 'string' && imageDataUrl.includes(',')
-          ? imageDataUrl.split(',')[1]
-          : null;
+      const parseDataUrl = (url: string): { mimeType: string; data: string } | null => {
+        const commaIdx = url.indexOf(',');
+        if (!url.startsWith('data:image/') || commaIdx < 0) return null;
+        const m = /^data:([^;,]+)/.exec(url);
+        return { mimeType: m?.[1] || 'image/jpeg', data: url.slice(commaIdx + 1) };
+      };
 
-      const contents = b64
-        ? {
-            parts: [
-              { inlineData: { mimeType: 'image/jpeg', data: b64 } },
-              { text: effectivePrompt },
-            ],
+      const gemContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
+      let hasInlineImage = false;
+      for (const m of messages) {
+        if (m.role === 'system') continue;
+        const parts: Array<Record<string, unknown>> = [];
+        if (typeof m.content === 'string') {
+          if (m.content) parts.push({ text: m.content });
+        } else if (Array.isArray(m.content)) {
+          for (const item of m.content as Array<{ type?: string; text?: string; image_url?: { url?: string } }>) {
+            if (!item || typeof item !== 'object') continue;
+            if (item.type === 'text' && typeof item.text === 'string' && item.text) {
+              parts.push({ text: item.text });
+            } else if (item.type === 'image_url' && typeof item.image_url?.url === 'string') {
+              const parsed = parseDataUrl(item.image_url.url);
+              if (parsed) {
+                parts.push({ inlineData: parsed });
+                hasInlineImage = true;
+              }
+            }
           }
-        : effectivePrompt;
+        }
+        if (parts.length) {
+          gemContents.push({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts,
+          });
+        }
+      }
+
+      const topImg = typeof imageDataUrl === 'string' ? parseDataUrl(imageDataUrl) : null;
+      if (!gemContents.length) {
+        const parts: Array<Record<string, unknown>> = [];
+        if (topImg) parts.push({ inlineData: topImg });
+        if (effectivePrompt) parts.push({ text: effectivePrompt });
+        gemContents.push({ role: 'user', parts });
+      } else if (topImg && !hasInlineImage) {
+        const lastUserTurn = [...gemContents].reverse().find((c) => c.role === 'user');
+        if (lastUserTurn) {
+          lastUserTurn.parts.unshift({ inlineData: topImg });
+        }
+      }
 
       const geminiModel = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
 
       if (wantStream) {
-        const gemContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
-        for (const m of messages) {
-          if (m.role === 'system') continue;
-          const txt = typeof m.content === 'string' ? m.content : '';
-          if (!txt) continue;
-          gemContents.push({
-            role: m.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: txt }],
-          });
-        }
-        if (!gemContents.length) {
-          gemContents.push({ role: 'user', parts: [{ text: effectivePrompt }] });
-        }
         const streamRes = await ai.models.generateContentStream({
           model: geminiModel,
           contents: gemContents,
@@ -511,7 +533,7 @@ async function startServer() {
 
       const response = await ai.models.generateContent({
         model: geminiModel,
-        contents,
+        contents: gemContents,
         config: {
           ...(typeof systemInstruction === 'string' && systemInstruction.trim()
             ? { systemInstruction: systemInstruction.trim() }

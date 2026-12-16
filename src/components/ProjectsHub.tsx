@@ -132,18 +132,45 @@ export const ProjectsHub: React.FC = () => {
           onClick={() => openProjectById(rec.id)}
           className="flex-1 min-w-0 flex items-center gap-3 text-left"
         >
-          <div className="relative w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl overflow-hidden bg-zinc-900 shrink-0 flex items-center justify-center">
-            {rec.thumbUrl ? (
-              <img src={rec.thumbUrl} alt={rec.title} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-br from-zinc-900 via-zinc-800 to-blue-950 flex items-center justify-center">
-                <Film className="w-5 h-5 text-zinc-400" />
+          {(() => {
+            const cardTrack = !rec.thumbUrl
+              ? rec.project?.tracks?.find((t) => t.type === 'card' && t.card)
+              : undefined;
+            const card = cardTrack?.card;
+            return (
+              <div className="relative w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl overflow-hidden bg-zinc-900 shrink-0 flex items-center justify-center">
+                {rec.thumbUrl ? (
+                  <img src={rec.thumbUrl} alt={rec.title} className="w-full h-full object-cover" />
+                ) : card ? (
+                  <div
+                    className="relative w-full h-full px-1.5 py-2 flex items-center justify-center text-center"
+                    style={{
+                      backgroundImage: `linear-gradient(135deg, ${card.bg1 || '#070B19'}, ${card.bg2 || '#143296'})`,
+                      color: card.textColor || '#FFFFFF',
+                    }}
+                  >
+                    <div
+                      className="absolute inset-x-0 top-0 h-0.5"
+                      style={{ backgroundColor: card.accent || '#38BDF8' }}
+                    />
+                    <span
+                      className="text-[9px] sm:text-[10px] font-bold leading-[1.05] tracking-tight line-clamp-3"
+                      style={{ whiteSpace: 'pre-line' }}
+                    >
+                      {(card.headline || cardTrack?.label || rec.title).trim()}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-zinc-900 via-zinc-800 to-blue-950 flex items-center justify-center">
+                    <Film className="w-5 h-5 text-zinc-400" />
+                  </div>
+                )}
+                <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 font-mono-tabular text-[10px] font-semibold text-white leading-none">
+                  {durationText}
+                </span>
               </div>
-            )}
-            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 font-mono-tabular text-[10px] font-semibold text-white leading-none">
-              {durationText}
-            </span>
-          </div>
+            );
+          })()}
 
           <div className="flex-1 min-w-0">
             {isRenaming ? (

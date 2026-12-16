@@ -96,6 +96,7 @@ import { idbAllAssets, idbDelAsset, idbPutAsset } from '../engine/idb';
 import {
   ANIM_PRESETS,
   RATIOS,
+  clearRendererTextCaches,
   computeTimeline,
   defAnim,
   drawSceneFrame,
@@ -301,6 +302,7 @@ interface StudioContextValue {
 
   importFilesToLibrary: (files: FileList | File[]) => Promise<AssetMeta[]>;
   handleUploadedFiles: (files: FileList | File[]) => Promise<AssetMeta[]>;
+  importProjectZip: (file: File) => Promise<boolean>;
   pickAudioSlot: (slot: 'voice' | 'bgm', file: File) => Promise<void>;
   attachAudioAsset: (slot: 'voice' | 'bgm', asset: AssetMeta) => void;
   saveAudioBlobToSlot: (slot: 'voice' | 'bgm', blob: Blob, name: string) => Promise<void>;
@@ -747,8 +749,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const r = localStorage.getItem(LS.SKILLS);
       if (r) {
-        const parsed = JSON.parse(r);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        const parsed = JSON.parse(r) as SkillDoc[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasCinetic = parsed.some((s) => s && s.id === 'skill_cinetic');
+          if (hasCinetic) return parsed;
+          const cineticSkill = DEFAULT_SKILLS.find((s) => s.id === 'skill_cinetic');
+          return cineticSkill ? [structuredClone(cineticSkill), ...parsed] : parsed;
+        }
       }
     } catch {}
     return structuredClone(DEFAULT_SKILLS);
@@ -1114,18 +1121,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, []);
 
-  // Re-render once custom web fonts finish loading
+  // Re-render once custom web fonts finish loading (invalidating stale metric caches)
   useEffect(() => {
     let active = true;
-    document.fonts?.ready
-      ?.then(() => {
-        if (active && !playingRef.current) {
-          renderFrameNowRef.current(playheadRef.current);
-        }
-      })
-      .catch(() => {});
+    const redrawWithFonts = () => {
+      clearRendererTextCaches();
+      if (active && !playingRef.current) {
+        renderFrameNowRef.current(playheadRef.current);
+      }
+    };
+    document.fonts?.ready?.then(redrawWithFonts).catch(() => {});
+    document.fonts?.addEventListener?.('loadingdone', redrawWithFonts);
     return () => {
       active = false;
+      document.fonts?.removeEventListener?.('loadingdone', redrawWithFonts);
     };
   }, []);
 
@@ -2428,6 +2437,73 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return newAssets;
     },
     [notify]
+  );
+
+  const importProjectZip = useCallback(
+    async (file: File): Promise<boolean> => {
+      const { parseProjectZip, bundleAssetToMeta } = await import('../engine/projectZip');
+      const bundle = await parseProjectZip(new Uint8Array(await file.arrayBuffer()));
+      if (!bundle.project || typeof bundle.project !== 'object') {
+        throw new Error('Invalid project bundle');
+      }
+
+      const hydrated: AssetMeta[] = [];
+      const importedIds = new Set<string>();
+
+      for (const entry of bundle.assets) {
+        const rec = bundleAssetToMeta(entry);
+        if (rec.type === 'image') {
+          try {
+            const b = await createImageBitmap(rec.blob);
+            rec.width = rec.width || b.width;
+            rec.height = rec.height || b.height;
+            rec.thumbUrl = makeThumbDataUrl(b, b.width, b.height);
+            b.close();
+            previewBitmapCacheRef.current.get(rec.id)?.close?.();
+            previewBitmapCacheRef.current.set(rec.id, await makePreviewBitmap(rec.blob));
+          } catch {}
+        } else if (rec.type === 'video') {
+          try {
+            const prevUrl = videoUrlCacheRef.current.get(rec.id);
+            if (prevUrl) URL.revokeObjectURL(prevUrl);
+            const vFile = new File([rec.blob], rec.name, { type: rec.mime });
+            const inf = await extractVideoMeta(vFile);
+            rec.width = rec.width || inf.vw;
+            rec.height = rec.height || inf.vh;
+            rec.duration = rec.duration || inf.dur;
+            rec.thumbUrl = inf.thumbUrl;
+            rec.hasAudio = Boolean(inf.audioBuf ?? rec.hasAudio);
+            videoUrlCacheRef.current.set(rec.id, inf.url);
+            if (inf.audioBuf) audioBufferCacheRef.current.set(rec.id, inf.audioBuf);
+          } catch {}
+        } else if (rec.type === 'audio') {
+          try {
+            const buf = await getAudioCtx().decodeAudioData(await rec.blob.arrayBuffer());
+            if (!rec.duration) rec.duration = buf.duration;
+            rec.hasAudio = true;
+            audioBufferCacheRef.current.set(rec.id, buf);
+          } catch {}
+        }
+
+        await idbPutAsset(rec);
+        assetMetaMapRef.current.set(rec.id, rec);
+        hydrated.push(rec);
+        importedIds.add(rec.id);
+      }
+
+      if (hydrated.length > 0) {
+        setAssets((prev) => [...hydrated, ...prev.filter((a) => !importedIds.has(a.id))]);
+      }
+
+      const sanitized = sanitizeProject(bundle.project as Project, assetMetaMapRef.current);
+      replaceProject(sanitized.project, true);
+      setSelectedTrackId(sanitized.project.tracks[0]?.id || null);
+      setSelectedTransitionId(null);
+      seek(0);
+      notify(`Imported bundle (${hydrated.length} file${hydrated.length === 1 ? '' : 's'})`);
+      return true;
+    },
+    [notify, replaceProject, seek]
   );
 
   const handleUploadedFiles = useCallback(
@@ -4101,6 +4177,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     importFilesToLibrary,
     handleUploadedFiles,
+    importProjectZip,
     pickAudioSlot,
     attachAudioAsset,
     saveAudioBlobToSlot,

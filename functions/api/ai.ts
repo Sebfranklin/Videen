@@ -232,26 +232,54 @@ const runGemini = async (
     );
   }
 
-  const b64 = imageDataUrl && imageDataUrl.includes(',') ? imageDataUrl.split(',')[1] : null;
-  const mimeType =
-    imageDataUrl && /^data:([^;,]+)/.exec(imageDataUrl)?.[1]
-      ? /^data:([^;,]+)/.exec(imageDataUrl)![1]
-      : 'image/jpeg';
+  const parseDataUrl = (url: string): { mimeType: string; data: string } | null => {
+    const commaIdx = url.indexOf(',');
+    if (!url.startsWith('data:image/') || commaIdx < 0) return null;
+    const m = /^data:([^;,]+)/.exec(url);
+    return { mimeType: m?.[1] || 'image/jpeg', data: url.slice(commaIdx + 1) };
+  };
 
-  const contents: Array<Record<string, unknown>> = [];
+  const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
+  let hasInlineImage = false;
   for (const m of history) {
     if (m.role === 'system') continue;
     const role = m.role === 'assistant' ? 'model' : 'user';
-    const txt = typeof m.content === 'string' ? m.content : '';
-    if (txt) contents.push({ role, parts: [{ text: txt }] });
+    const parts: Array<Record<string, unknown>> = [];
+    if (typeof m.content === 'string') {
+      if (m.content) parts.push({ text: m.content });
+    } else if (Array.isArray(m.content)) {
+      for (const item of m.content as Array<{ type?: string; text?: string; image_url?: { url?: string } }>) {
+        if (!item || typeof item !== 'object') continue;
+        if (item.type === 'text' && typeof item.text === 'string' && item.text) {
+          parts.push({ text: item.text });
+        } else if (item.type === 'image_url' && typeof item.image_url?.url === 'string') {
+          const parsed = parseDataUrl(item.image_url.url);
+          if (parsed) {
+            parts.push({ inlineData: parsed });
+            hasInlineImage = true;
+          }
+        }
+      }
+    }
+    if (parts.length) contents.push({ role, parts });
   }
-  if (b64) {
-    contents.push({
-      role: 'user',
-      parts: [{ inlineData: { mimeType, data: b64 } }, { text: prompt }],
-    });
-  } else if (prompt) {
-    contents.push({ role: 'user', parts: [{ text: prompt }] });
+
+  const parsedTopImage = imageDataUrl ? parseDataUrl(imageDataUrl) : null;
+  if (contents.length === 0) {
+    const parts: Array<Record<string, unknown>> = [];
+    if (parsedTopImage) parts.push({ inlineData: parsedTopImage });
+    if (prompt) parts.push({ text: prompt });
+    if (parts.length) contents.push({ role: 'user', parts });
+  } else if (parsedTopImage && !hasInlineImage) {
+    const lastUserTurn = [...contents].reverse().find((c) => c.role === 'user');
+    if (lastUserTurn) {
+      lastUserTurn.parts.unshift({ inlineData: parsedTopImage });
+    } else {
+      contents.push({
+        role: 'user',
+        parts: [{ inlineData: parsedTopImage }, ...(prompt ? [{ text: prompt }] : [])],
+      });
+    }
   }
 
   const model = (env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();

@@ -1,7 +1,6 @@
 import React, { useRef } from 'react';
 import { Archive, Download, FileAudio, FileCode, FileJson, Image, Upload } from 'lucide-react';
 import { FULL_SKILL } from '../engine/aiBridge';
-import { buildProjectZip, parseProjectZip } from '../engine/projectZip';
 import { useStudio } from '../hooks/useStudioStore';
 
 export const ExportPanel: React.FC = () => {
@@ -18,8 +17,8 @@ export const ExportPanel: React.FC = () => {
     exportPng,
     exportWav,
     applyAiJsonText,
+    importProjectZip,
     assets,
-    replaceProject,
     notify,
   } = useStudio();
 
@@ -278,6 +277,7 @@ export const ExportPanel: React.FC = () => {
                 if (project.audio.voice?.asset) used.add(project.audio.voice.asset);
                 if (project.audio.bgm?.asset) used.add(project.audio.bgm.asset);
                 const mine = assets.filter((a) => used.has(a.id));
+                const { buildProjectZip } = await import('../engine/projectZip');
                 const zip = await buildProjectZip(
                   project,
                   mine.map((a) => ({
@@ -312,28 +312,7 @@ export const ExportPanel: React.FC = () => {
               const f = e.target.files?.[0];
               if (!f) return;
               try {
-                const bundle = await parseProjectZip(new Uint8Array(await f.arrayBuffer()));
-                // Assets ride the same IDB the library uses; the project JSON
-                // is applied exactly like a restored backup.
-                const { idbPutAsset } = await import('../engine/idb');
-                for (const a of bundle.assets) {
-                  const m = a.meta as Record<string, unknown>;
-                  await idbPutAsset({
-                    id: a.id,
-                    type: (m.type as 'video') || 'video',
-                    name: (m.name as string) || a.id,
-                    mime: (m.mime as string) || a.blob.type || 'application/octet-stream',
-                    blob: a.blob,
-                    width: Number(m.width || 0),
-                    height: Number(m.height || 0),
-                    duration: Number(m.duration || 0),
-                    thumbUrl: '',
-                    hasAudio: Boolean(m.hasAudio),
-                  } as never);
-                }
-                if (applyAiJsonText(JSON.stringify(bundle.project))) {
-                  notify(`Imported bundle (${bundle.assets.length} files)`);
-                }
+                await importProjectZip(f);
               } catch (err: unknown) {
                 notify((err as Error)?.message || 'Invalid ZIP bundle', true);
               }
