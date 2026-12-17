@@ -233,17 +233,25 @@ test('extractStreamDelta parses Gemini candidates parts while skipping thoughts'
   );
 });
 
-test('DEFAULT_SKILLS and buildSystemSkillPrompt install Cinetic director skill', () => {
+test('DEFAULT_SKILLS and buildSystemSkillPrompt install full Cinetic director skill and references', () => {
   const cinetic = DEFAULT_SKILLS.find((s) => s.id === 'skill_cinetic');
+  const cineticRefs = DEFAULT_SKILLS.find((s) => s.id === 'skill_cinetic_refs');
   assert.ok(cinetic);
+  assert.ok(cineticRefs);
   assert.equal(cinetic.name, 'cinetic.md');
+  assert.equal(cineticRefs.name, 'cinetic-references.md');
   assert.equal(cinetic.enabled, true);
+  assert.equal(cineticRefs.enabled, true);
+  assert.ok(cinetic.content.length > 20000);
+  assert.ok(cineticRefs.content.length > 150000);
   const prompt = buildSystemSkillPrompt(DEFAULT_SKILLS);
-  assert.ok(prompt.includes('Cinetic'));
-  assert.ok(prompt.includes('Joins That Carry'));
-  assert.ok(prompt.includes('Type as an Event'));
-  assert.ok(prompt.includes('One World'));
+  assert.ok(prompt.includes('What great looks like'));
+  assert.ok(prompt.includes('The contact-sheet rubric (20 points)'));
+  assert.ok(prompt.includes('Worlds: the graphic languages a film can live in'));
+  assert.ok(prompt.includes('Film grammar: how a film is built'));
+  assert.ok(prompt.includes('Sound design: placing sound on picture'));
   assert.ok(prompt.includes('cinetic.md'));
+  assert.ok(prompt.includes('cinetic-references.md'));
 });
 
 test('audioBufferToPcm16k downsamples stereo 48kHz buffers to mono 16kHz', () => {

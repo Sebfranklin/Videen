@@ -130,6 +130,7 @@ export const AiStudioPanel: React.FC = () => {
   const [pasteSkillOpen, setPasteSkillOpen] = useState(false);
   const [pasteSkillDraft, setPasteSkillDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [expandedSkillIds, setExpandedSkillIds] = useState<Record<string, boolean>>({});
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -250,7 +251,7 @@ export const AiStudioPanel: React.FC = () => {
     >
       {/* Clean Borderless Header with Chat | Skills.md | Provider Switcher */}
       <div className="flex items-center justify-between pb-2 border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0 gap-2">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => {
@@ -263,7 +264,8 @@ export const AiStudioPanel: React.FC = () => {
                 : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
             }`}
           >
-            AI Chat
+            <span className="sm:hidden">Chat</span>
+            <span className="hidden sm:inline">AI Chat</span>
           </button>
 
           <button
@@ -275,14 +277,14 @@ export const AiStudioPanel: React.FC = () => {
             aria-label={`Skills.md system prompts (${enabledSkillCount} enabled)`}
             data-help-title="Skills.md System Prompts"
             data-help-desc="Write or toggle custom markdown rules and system prompts that guide every AI edit."
-            className={`pb-1 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`pb-1 inline-flex items-center gap-1 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               !showFxDrawer && aiSubTab === 'skills'
                 ? 'border-blue-600 text-zinc-900 dark:text-zinc-100'
                 : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Skills.md</span>
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span>Skills.md</span>
             <span className="text-[10px] font-mono-tabular text-zinc-400">({enabledSkillCount})</span>
           </button>
 
@@ -295,14 +297,14 @@ export const AiStudioPanel: React.FC = () => {
             aria-label="AI provider and model settings"
             data-help-title="AI Provider & Model Settings"
             data-help-desc="Configure any OpenAI-compatible API key, base URL, and pick from available models."
-            className={`pb-1 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`pb-1 inline-flex items-center gap-1 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               !showFxDrawer && aiSubTab === 'provider'
                 ? 'border-blue-600 text-zinc-900 dark:text-zinc-100'
                 : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Provider</span>
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span>Provider</span>
             {byok.provider === 'openai' && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
             )}
@@ -320,30 +322,6 @@ export const AiStudioPanel: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {chatFullScreen && (
-            <>
-              <button
-                type="button"
-                disabled={!undoCount}
-                onClick={undo}
-                title="Undo"
-                aria-label="Undo last edit"
-                className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 disabled:opacity-40 flex items-center justify-center transition-colors shrink-0"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={!redoCount}
-                onClick={redo}
-                title="Redo"
-                aria-label="Redo edit"
-                className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 disabled:opacity-40 flex items-center justify-center transition-colors shrink-0"
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
           <button
             type="button"
             onClick={() => {
@@ -353,7 +331,7 @@ export const AiStudioPanel: React.FC = () => {
             }}
             title="New chat"
             aria-label="Start a new chat"
-            className="min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+            className="min-h-[32px] px-2 sm:px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">New Chat</span>
@@ -375,7 +353,7 @@ export const AiStudioPanel: React.FC = () => {
             {chatFullScreen ? (
               <>
                 <X className="w-3.5 h-3.5" />
-                <span>Exit Full Screen</span>
+                <span className="hidden sm:inline">Exit Full Screen</span>
               </>
             ) : (
               <>
@@ -716,9 +694,10 @@ export const AiStudioPanel: React.FC = () => {
       ) : aiSubTab === 'skills' ? (
         /* Clean, Unboxed Skills.md System Prompt Editor (Client-Side Only) */
         <div className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Built-in Cinetic director, spatial &amp; anti-slop craft rules stay active; your local markdown skills layer on top.
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              Active markdown skills are injected into the AI system prompt. Mute{' '}
+              <span className="font-mono-tabular text-zinc-700 dark:text-zinc-300">cinetic-references.md</span> if using a small-context provider.
             </p>
             <div className="flex items-center gap-3 shrink-0">
               <button
@@ -781,50 +760,67 @@ export const AiStudioPanel: React.FC = () => {
           )}
 
           <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
-            {skills.map((sk) => (
-              <div key={sk.id} className="py-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <input
-                    type="text"
-                    value={sk.name}
-                    onChange={(e) => updateSkill(sk.id, { name: e.target.value })}
-                    aria-label="Skill filename"
-                    className="min-w-0 flex-1 bg-transparent font-mono-tabular text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:text-blue-500"
-                  />
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => toggleSkill(sk.id)}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                        sk.enabled
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
-                      }`}
-                    >
-                      {sk.enabled ? 'Active' : 'Muted'}
-                    </button>
-                    {skills.length > 1 && (
+            {skills.map((sk) => {
+              const lineCount = sk.content ? sk.content.split('\n').length : 0;
+              const sizeKb = (sk.content.length / 1024).toFixed(1);
+              const isExpanded = Boolean(expandedSkillIds[sk.id]);
+              return (
+                <div key={sk.id} className="py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={sk.name}
+                      onChange={(e) => updateSkill(sk.id, { name: e.target.value })}
+                      aria-label="Skill filename"
+                      className="min-w-0 flex-1 bg-transparent font-mono-tabular text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:text-blue-500"
+                    />
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] font-mono-tabular text-zinc-400 whitespace-nowrap">
+                        {lineCount}L · {sizeKb} KB
+                      </span>
                       <button
                         type="button"
-                        onClick={() => deleteSkill(sk.id)}
-                        aria-label={`Delete ${sk.name}`}
-                        className="p-1 text-zinc-400 hover:text-red-500"
+                        onClick={() =>
+                          setExpandedSkillIds((prev) => ({ ...prev, [sk.id]: !prev[sk.id] }))
+                        }
+                        className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 whitespace-nowrap"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        {isExpanded ? 'Collapse' : 'Expand'}
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => toggleSkill(sk.id)}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
+                          sk.enabled
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
+                        }`}
+                      >
+                        {sk.enabled ? 'Active' : 'Muted'}
+                      </button>
+                      {skills.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deleteSkill(sk.id)}
+                          aria-label={`Delete ${sk.name}`}
+                          className="p-1 text-zinc-400 hover:text-red-500"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <textarea
-                  rows={4}
-                  value={sk.content}
-                  onChange={(e) => updateSkill(sk.id, { content: e.target.value })}
-                  placeholder="# Skill instructions in markdown..."
-                  className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 resize-y focus:outline-none focus:ring-1 focus:ring-blue-500/60"
-                />
-              </div>
-            ))}
+                  <textarea
+                    rows={isExpanded ? 16 : 4}
+                    value={sk.content}
+                    onChange={(e) => updateSkill(sk.id, { content: e.target.value })}
+                    placeholder="# Skill instructions in markdown..."
+                    className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 resize-y focus:outline-none focus:ring-1 focus:ring-blue-500/60"
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : aiSubTab === 'provider' ? (
@@ -1489,6 +1485,32 @@ export const AiStudioPanel: React.FC = () => {
                 className="text-[10px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
               >
                 Clear
+              </button>
+            </div>
+          )}
+
+          {/* Full-Screen Undo / Redo Strip above composer (never inside top header tabs) */}
+          {chatFullScreen && (undoCount > 0 || redoCount > 0) && (
+            <div className="flex items-center justify-end gap-1.5 pt-1 pb-0.5 shrink-0">
+              <button
+                type="button"
+                disabled={!undoCount}
+                onClick={undo}
+                aria-label="Undo last edit"
+                className="min-h-[32px] px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                disabled={!redoCount}
+                onClick={redo}
+                aria-label="Redo edit"
+                className="min-h-[32px] px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+                <span>Redo</span>
               </button>
             </div>
           )}

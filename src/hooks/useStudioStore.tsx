@@ -751,10 +751,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (r) {
         const parsed = JSON.parse(r) as SkillDoc[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const hasCinetic = parsed.some((s) => s && s.id === 'skill_cinetic');
-          if (hasCinetic) return parsed;
           const cineticSkill = DEFAULT_SKILLS.find((s) => s.id === 'skill_cinetic');
-          return cineticSkill ? [structuredClone(cineticSkill), ...parsed] : parsed;
+          const cineticRefs = DEFAULT_SKILLS.find((s) => s.id === 'skill_cinetic_refs');
+          let next = parsed.map((s) => {
+            if (!s || s.id !== 'skill_cinetic' || !cineticSkill) return s;
+            const isLegacySummary =
+              s.content.startsWith('# Cinetic — Film & Motion Craft Skill (Leonxlnx/cinetic)') ||
+              s.content.startsWith('# Cinetic — Complete Motion Direction Skill (Leonxlnx/cinetic)');
+            return isLegacySummary ? { ...s, content: cineticSkill.content } : s;
+          });
+          if (cineticSkill && !next.some((s) => s && s.id === 'skill_cinetic')) {
+            next = [structuredClone(cineticSkill), ...next];
+          }
+          if (cineticRefs && !next.some((s) => s && s.id === 'skill_cinetic_refs')) {
+            const idx = next.findIndex((s) => s && s.id === 'skill_cinetic');
+            const copy = structuredClone(cineticRefs);
+            if (idx >= 0) {
+              next = [...next.slice(0, idx + 1), copy, ...next.slice(idx + 1)];
+            } else {
+              next = [copy, ...next];
+            }
+          }
+          return next;
         }
       }
     } catch {}
