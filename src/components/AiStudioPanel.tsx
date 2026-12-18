@@ -285,7 +285,7 @@ export const AiStudioPanel: React.FC = () => {
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
             <span>Skills.md</span>
-            <span className="text-[10px] font-mono-tabular text-zinc-400">({enabledSkillCount})</span>
+            <span className="text-[10px] font-mono-tabular text-zinc-500 dark:text-zinc-400">({enabledSkillCount})</span>
           </button>
 
           <button
@@ -316,7 +316,7 @@ export const AiStudioPanel: React.FC = () => {
               onClick={() => setShowFxDrawer(false)}
               className="pb-1 text-xs text-blue-600 dark:text-blue-400 font-medium whitespace-nowrap shrink-0"
             >
-              · Back
+              Back
             </button>
           )}
         </div>
@@ -375,7 +375,7 @@ export const AiStudioPanel: React.FC = () => {
             </button>
 
             {menuOpen && (
-              <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-40 text-xs">
+              <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg z-40 text-xs">
                 <button
                   type="button"
                   onClick={() => {
@@ -386,10 +386,10 @@ export const AiStudioPanel: React.FC = () => {
                   className="w-full px-3 py-2 flex items-center justify-between text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
+                    <KeyRound className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                     <span>Provider & API Key</span>
                   </span>
-                  <span className="hidden sm:inline text-[10px] text-zinc-400">
+                  <span className="hidden sm:inline text-[10px] text-zinc-500 dark:text-zinc-400">
                     {byok.provider === 'openai' ? 'Custom' : 'Built-in'}
                   </span>
                 </button>
@@ -403,10 +403,10 @@ export const AiStudioPanel: React.FC = () => {
                   className="w-full px-3 py-2 flex items-center justify-between text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Code className="w-3.5 h-3.5 text-zinc-400" />
+                    <Code className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                     <span>Saved Library</span>
                   </span>
-                  <span className="font-mono-tabular text-[11px] text-zinc-400">{totalLibraryCount}</span>
+                  <span className="font-mono-tabular text-[11px] text-zinc-500 dark:text-zinc-400">{totalLibraryCount}</span>
                 </button>
 
                 <button
@@ -417,7 +417,7 @@ export const AiStudioPanel: React.FC = () => {
                   }}
                   className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
                 >
-                  <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                  <Copy className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                   <span>Copy Timeline Brief</span>
                 </button>
 
@@ -429,7 +429,7 @@ export const AiStudioPanel: React.FC = () => {
                   }}
                   className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
                 >
-                  <ClipboardPaste className="w-3.5 h-3.5 text-zinc-400" />
+                  <ClipboardPaste className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                   <span>Paste AI JSON</span>
                 </button>
 
@@ -442,7 +442,7 @@ export const AiStudioPanel: React.FC = () => {
                   }}
                   className="w-full px-3 py-2 flex items-center gap-2 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
                 >
-                  <FileCode className="w-3.5 h-3.5 text-zinc-400" />
+                  <FileCode className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                   <span>Copy Base Skill Spec</span>
                 </button>
 
@@ -548,7 +548,7 @@ export const AiStudioPanel: React.FC = () => {
                         type="button"
                         onClick={() => deleteCustomFx(k)}
                         aria-label={`Delete ${k}`}
-                        className="p-1 text-zinc-400 hover:text-red-500"
+                        className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-red-500"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -585,7 +585,7 @@ export const AiStudioPanel: React.FC = () => {
                           {def.name || k}
                         </div>
                         <div className="text-[11px] text-zinc-500 truncate">
-                          {def.description || `${def.ease} · ${def.keyframes?.length ? `${def.keyframes.length} keyframes` : '2-point curve'}`}
+                          {def.description || `${def.ease}, ${def.keyframes?.length ? `${def.keyframes.length} keyframes` : '2-point curve'}`}
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -621,7 +621,7 @@ export const AiStudioPanel: React.FC = () => {
                           type="button"
                           onClick={() => deleteCustomAnim(k)}
                           aria-label={`Delete animation ${k}`}
-                          className="p-1 text-zinc-400 hover:text-red-500"
+                          className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-red-500"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -647,7 +647,7 @@ export const AiStudioPanel: React.FC = () => {
                           {def.name || k}
                         </div>
                         <div className="text-[11px] text-zinc-500 font-mono-tabular truncate">
-                          {def.clipShape} · {def.sec}s · {def.ease}
+                          {def.clipShape}, {def.sec}s, {def.ease}
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -679,7 +679,7 @@ export const AiStudioPanel: React.FC = () => {
                           type="button"
                           onClick={() => deleteCustomTrans(k)}
                           aria-label={`Delete transition ${k}`}
-                          className="p-1 text-zinc-400 hover:text-red-500"
+                          className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-red-500"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -732,9 +732,9 @@ export const AiStudioPanel: React.FC = () => {
                 rows={4}
                 value={pasteSkillDraft}
                 onChange={(e) => setPasteSkillDraft(e.target.value)}
-                placeholder="Paste any SKILL.md markdown instructions here (saved locally in browser)..."
+                placeholder="Paste any SKILL.md markdown instructions here (saved locally in browser)…"
                 aria-label="Paste markdown skill"
-                className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 resize-y focus:outline-none focus:ring-1 focus:ring-blue-500/60"
+                className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 resize-y focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -772,11 +772,11 @@ export const AiStudioPanel: React.FC = () => {
                       value={sk.name}
                       onChange={(e) => updateSkill(sk.id, { name: e.target.value })}
                       aria-label="Skill filename"
-                      className="min-w-0 flex-1 bg-transparent font-mono-tabular text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:text-blue-500"
+                      className="min-w-0 flex-1 bg-transparent font-mono-tabular text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
                     />
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[10px] font-mono-tabular text-zinc-400 whitespace-nowrap">
-                        {lineCount}L · {sizeKb} KB
+                      <span className="text-[10px] font-mono-tabular text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+                        {lineCount} lines, {sizeKb} KB
                       </span>
                       <button
                         type="button"
@@ -803,7 +803,7 @@ export const AiStudioPanel: React.FC = () => {
                           type="button"
                           onClick={() => deleteSkill(sk.id)}
                           aria-label={`Delete ${sk.name}`}
-                          className="p-1 text-zinc-400 hover:text-red-500"
+                          className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-red-500"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -815,8 +815,9 @@ export const AiStudioPanel: React.FC = () => {
                     rows={isExpanded ? 16 : 4}
                     value={sk.content}
                     onChange={(e) => updateSkill(sk.id, { content: e.target.value })}
-                    placeholder="# Skill instructions in markdown..."
-                    className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 resize-y focus:outline-none focus:ring-1 focus:ring-blue-500/60"
+                    aria-label={`Instructions for ${sk.name}`}
+                    placeholder="# Skill instructions in markdown…"
+                    className="w-full rounded-xl bg-zinc-100/80 dark:bg-zinc-900/70 px-3 py-2 font-mono-tabular text-[11px] leading-relaxed text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 resize-y focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
                 </div>
               );
@@ -932,7 +933,7 @@ export const AiStudioPanel: React.FC = () => {
                   onChange={(e) => setByok({ ...byok, provider: 'openai', baseUrl: e.target.value })}
                   placeholder={TOKENHARBOR_BASE_URL}
                   aria-label="OpenAI-compatible base URL"
-                  className="w-full h-9 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 px-3 font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-blue-500/70"
+                  className="w-full h-9 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 px-3 font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 />
               </label>
 
@@ -946,7 +947,7 @@ export const AiStudioPanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setByok({ ...byok, apiKey: '' })}
-                      className="text-[10px] text-zinc-400 hover:text-red-500"
+                      className="text-[10px] text-zinc-500 dark:text-zinc-400 hover:text-red-500"
                     >
                       Clear
                     </button>
@@ -958,15 +959,15 @@ export const AiStudioPanel: React.FC = () => {
                     type={showApiKey ? 'text' : 'password'}
                     value={byok.apiKey}
                     onChange={(e) => setByok({ ...byok, provider: 'openai', apiKey: e.target.value })}
-                    placeholder="sk-... (optional for local Ollama)"
+                    placeholder="sk-… (optional for local Ollama)"
                     autoComplete="off"
-                    className="flex-1 h-9 bg-transparent font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+                    className="flex-1 h-9 bg-transparent font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
                   <button
                     type="button"
                     onClick={() => setShowApiKey((v) => !v)}
                     aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-                    className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                    className="p-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
                   >
                     {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -990,7 +991,7 @@ export const AiStudioPanel: React.FC = () => {
                     value={byok.model}
                     onChange={(e) => setByok({ ...byok, provider: 'openai', model: e.target.value })}
                     placeholder={DEFAULT_AI_MODEL}
-                    className="flex-1 min-w-0 h-9 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 px-3 font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-blue-500/70"
+                    className="flex-1 min-w-0 h-9 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 px-3 font-mono-tabular text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   />
                   <button
                     type="button"
@@ -1055,14 +1056,14 @@ export const AiStudioPanel: React.FC = () => {
                   </div>
                   {availableModels.length > 6 && (
                     <div className="flex items-center gap-1.5 rounded-lg bg-zinc-100/80 dark:bg-zinc-900/80 px-2.5">
-                      <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <Search className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
                       <input
                         type="text"
                         value={modelFilter}
                         onChange={(e) => setModelFilter(e.target.value)}
-                        placeholder="Filter models..."
+                        placeholder="Filter models…"
                         aria-label="Filter models"
-                        className="flex-1 h-8 bg-transparent text-xs text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none"
+                        className="flex-1 h-8 bg-transparent text-xs text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                       />
                     </div>
                   )}
@@ -1105,7 +1106,7 @@ export const AiStudioPanel: React.FC = () => {
                 <span className="whitespace-nowrap">
                   Layout check: text fits at <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
                   {layoutReport.whiteSpaceZones.length > 0 && (
-                    <> · white space <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}</strong></>
+                    <>White space <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}</strong></>
                   )}
                 </span>
               ) : (
@@ -1148,7 +1149,7 @@ export const AiStudioPanel: React.FC = () => {
                       type="button"
                       onClick={() => deleteThread(t.id)}
                       aria-label={`Delete chat ${t.title}`}
-                      className="text-zinc-400 hover:text-red-500 shrink-0"
+                      className="text-zinc-500 dark:text-zinc-400 hover:text-red-500 shrink-0"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1179,7 +1180,7 @@ export const AiStudioPanel: React.FC = () => {
                       className="w-full py-2.5 flex items-center justify-between gap-3 text-left text-xs text-zinc-700 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group"
                     >
                       <span>{prompt}</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-500 shrink-0 transition-colors" />
+                      <ArrowRight className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 group-hover:text-blue-500 shrink-0 transition-colors" />
                     </button>
                   ))}
                 </div>
@@ -1202,7 +1203,7 @@ export const AiStudioPanel: React.FC = () => {
                         )}
                         <div>{m.text}</div>
                       </div>
-                      <div className="flex items-center gap-3 px-1 text-[11px] text-zinc-400">
+                      <div className="flex items-center gap-3 px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                         <button
                           type="button"
                           onClick={() => void copyPromptText(m.id, m.text)}
@@ -1387,7 +1388,7 @@ export const AiStudioPanel: React.FC = () => {
                     />
                     {idx === chatLog.length - 1 && m.status === 'done' && !aiBusy && (
                       <div className="flex flex-wrap gap-1.5 pt-1" aria-label="Suggested next steps">
-                        <span className="text-[11px] text-zinc-400 self-center">Next:</span>
+                        <span className="text-[11px] text-zinc-500 dark:text-zinc-400 self-center">Next:</span>
                         {NEXT_STEPS.map((s) => (
                           <button
                             key={s}
@@ -1482,7 +1483,7 @@ export const AiStudioPanel: React.FC = () => {
               <button
                 type="button"
                 onClick={clearAiRefs}
-                className="text-[10px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
+                className="text-[10px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
               >
                 Clear
               </button>
@@ -1538,7 +1539,7 @@ export const AiStudioPanel: React.FC = () => {
                               ? 'bg-emerald-500 text-white'
                               : active
                                 ? 'bg-blue-600 text-white animate-pulse'
-                                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400'
+                                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
                           }`}
                         >
                           {done ? '✓' : active ? '•' : i + 1}
@@ -1549,7 +1550,7 @@ export const AiStudioPanel: React.FC = () => {
                               ? 'font-medium text-zinc-900 dark:text-zinc-100'
                               : done
                                 ? 'text-zinc-500 dark:text-zinc-400'
-                                : 'text-zinc-400 dark:text-zinc-500'
+                                : 'text-zinc-500 dark:text-zinc-500'
                           }
                         >
                           {step}
@@ -1560,7 +1561,7 @@ export const AiStudioPanel: React.FC = () => {
                 )}
                 {aiStreamingText && (
                   <details className="pt-1">
-                    <summary className="text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer">
+                    <summary className="text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer">
                       Technical details
                     </summary>
                     <pre className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400 max-h-24 overflow-y-auto studio-scroll whitespace-pre-wrap break-words bg-white dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2 mt-1.5">
@@ -1616,6 +1617,9 @@ export const AiStudioPanel: React.FC = () => {
               <textarea
                 ref={inputRef}
                 rows={1}
+                aria-label="Ask AI to edit a clip or cut"
+                name="aiChatPrompt"
+                autoComplete="off"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1629,7 +1633,7 @@ export const AiStudioPanel: React.FC = () => {
                     ? `Edit ${aiRefs.map((r) => r.label).join(' + ')}…`
                     : 'Ask AI to edit a clip or cut…'
                 }
-                className="flex-1 min-h-[36px] max-h-28 py-1.5 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 resize-none focus:outline-none"
+                className="flex-1 min-h-[36px] max-h-28 py-1.5 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />
               {aiBusy ? (
                 <button
@@ -1676,7 +1680,7 @@ export const AiStudioPanel: React.FC = () => {
                 {modelOpen && (
                   <div
                     role="listbox"
-                    className="absolute bottom-full mb-1.5 left-0 w-60 max-h-64 overflow-y-auto studio-scroll py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-40 text-xs"
+                    className="absolute bottom-full mb-1.5 left-0 w-60 max-h-64 overflow-y-auto studio-scroll py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg z-40 text-xs"
                   >
                     {AI_MODELS.map((m) => (
                       <button
@@ -1740,7 +1744,7 @@ export const AiStudioPanel: React.FC = () => {
   if (chatFullScreen) {
     return (
       <div
-        className="fixed inset-0 z-[55] bg-white dark:bg-zinc-950 flex flex-col pt-safe pb-safe"
+        className="fixed inset-0 z-[55] bg-white dark:bg-zinc-950 flex flex-col pt-safe pb-safe overscroll-contain"
         role="dialog"
         aria-modal="true"
         aria-label="Full screen AI editor chat"

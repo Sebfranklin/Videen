@@ -469,12 +469,14 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             Subtitles &amp; Captions
           </h2>
           <span className="text-[11px] text-zinc-500 font-mono-tabular">
-            {project.captions.items.length} lines · live on video
+            {project.captions.items.length} lines, live on video
           </span>
         </div>
 
         <textarea
           rows={3}
+          aria-label="Caption lines"
+          name="captionText"
           value={capDraft}
           onChange={(e) => {
             capDirtyRef.current = true;
@@ -483,8 +485,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           onBlur={() => {
             flushCaptionDraft();
           }}
-          placeholder={'One line per sentence, or 00:00.0 | First line'}
-          className="w-full p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs sm:text-sm font-mono-tabular text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500"
+          placeholder={'One line per sentence, or 00:00.0 | First line…'}
+          className="w-full p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs sm:text-sm font-mono-tabular text-zinc-900 dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         />
 
         {/* Horizontal Scrollable Caption Actions */}
@@ -570,7 +572,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
               <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                 Transcript — tap a word to jump there
               </span>
-              <span className="text-[11px] text-zinc-400 font-mono-tabular">
+              <span className="text-[11px] text-zinc-600 dark:text-zinc-400 font-mono-tabular">
                 {project.captions.transcriptWords!.length} words
               </span>
             </div>
@@ -766,7 +768,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             Audio Studio
           </h2>
           <span className="text-[11px] font-mono-tabular text-zinc-500">
-            Timeline {formatTC(totalDuration)} · Drag handles to trim &amp; fade
+            Timeline {formatTC(totalDuration)}. Drag handles to trim &amp; fade
           </span>
         </div>
 
@@ -820,7 +822,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                 </div>
                 <div className="text-[11px] text-zinc-500 font-mono-tabular truncate">
                   {voice && voiceWin
-                    ? `${voiceWin.muted ? 'Muted' : `${Math.round(voiceWin.vol * 100)}%`} · ${voiceWin.tlDur.toFixed(1)}s @ ${formatTC(voiceWin.offset)}`
+                    ? `${voiceWin.muted ? 'Muted' : `${Math.round(voiceWin.vol * 100)}%`}, ${voiceWin.tlDur.toFixed(1)}s @ ${formatTC(voiceWin.offset)}`
                     : 'No voiceover track'}
                 </div>
               </div>
@@ -884,7 +886,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                     })
                   }
                   aria-label="Remove voiceover"
-                  className="min-h-[34px] w-8 rounded-lg text-zinc-400 hover:text-red-500 flex items-center justify-center"
+                  className="min-h-[34px] w-8 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-red-500 flex items-center justify-center"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -1131,7 +1133,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                 </div>
                 <div className="text-[11px] text-zinc-500 font-mono-tabular truncate">
                   {bgm && bgmWin
-                    ? `${bgmWin.muted ? 'Muted' : `${Math.round(bgmWin.vol * 100)}%`} · ${bgmWin.srcDur.toFixed(1)}s selection`
+                    ? `${bgmWin.muted ? 'Muted' : `${Math.round(bgmWin.vol * 100)}%`}, ${bgmWin.srcDur.toFixed(1)}s selection`
                     : 'No background music'}
                 </div>
               </div>
@@ -1178,7 +1180,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                     })
                   }
                   aria-label="Remove music"
-                  className="min-h-[34px] w-8 rounded-lg text-zinc-400 hover:text-red-500 flex items-center justify-center"
+                  className="min-h-[34px] w-8 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-red-500 flex items-center justify-center"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -1482,7 +1484,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                         {String(idx + 1).padStart(2, '0')}. {tr.label || 'Video clip'}
                       </div>
                       <div className="text-[11px] text-zinc-500 font-mono-tabular">
-                        {tr.audioMuted ? 'Muted' : `${Math.round((tr.vol ?? 1) * 100)}%`} · Fade {(tr.audioFadeIn ?? 0).toFixed(1)}s / {(tr.audioFadeOut ?? 0).toFixed(1)}s
+                        {tr.audioMuted ? 'Muted' : `${Math.round((tr.vol ?? 1) * 100)}%`}, fade {(tr.audioFadeIn ?? 0).toFixed(1)}s / {(tr.audioFadeOut ?? 0).toFixed(1)}s
                       </div>
                     </div>
                   </div>
@@ -1561,7 +1563,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                     {ov.text || 'Badge'}
                   </div>
                   <div className="text-[11px] text-zinc-500 font-mono-tabular">
-                    {ov.kind} · x:{Math.round(ov.x * 100)}% y:{Math.round(ov.y * 100)}% · {ov.start}s–{ov.end >= 900 ? 'end' : `${ov.end}s`}
+                    {ov.kind}, x:{Math.round(ov.x * 100)}% y:{Math.round(ov.y * 100)}%, {ov.start}s–{ov.end >= 900 ? 'end' : `${ov.end}s`}
                   </div>
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
@@ -1583,7 +1585,7 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                       })
                     }
                     aria-label={`Delete overlay ${ov.text}`}
-                    className="w-8 h-8 rounded-lg text-zinc-400 hover:text-red-500 flex items-center justify-center"
+                    className="w-8 h-8 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-red-500 flex items-center justify-center"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
