@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -74,6 +74,43 @@ export const Modals: React.FC = () => {
 
   // Rename state
   const [renameVal, setRenameVal] = useState('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!activeModal) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveModal(null);
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const root = dialogRef.current;
+      if (!root) return;
+      const focusable = root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    const t = window.setTimeout(() => {
+      if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) dialogRef.current.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener('keydown', onKey);
+      previous?.focus?.();
+    };
+  }, [activeModal, setActiveModal]);
 
   useEffect(() => {
     if (activeModal === 'pasteAi') {
@@ -164,7 +201,7 @@ export const Modals: React.FC = () => {
     {
       key: 'meta',
       name: 'Settings',
-      info: `${project.meta.ratio} · ${project.meta.res}`,
+      info: `${project.meta.ratio}, ${project.meta.res}`,
       get: () => project.meta,
       set: (v: unknown) =>
         updateProject((d) => {
@@ -221,14 +258,20 @@ export const Modals: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-[60] bg-black/60 overscroll-contain flex items-end sm:items-center justify-center sm:p-4"
       onClick={close}
       role="dialog"
       aria-modal="true"
+      aria-label="Videen dialog"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') close();
+      }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[88dvh] bg-white dark:bg-zinc-950 border-t sm:border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[88dvh] bg-white dark:bg-zinc-950 border-t sm:border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl shadow-lg flex flex-col overflow-hidden focus:outline-none"
       >
         <div className="sm:hidden flex justify-center pt-2">
           <div className="w-9 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" />
@@ -239,7 +282,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Media Pool ({assets.length})</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -255,7 +298,7 @@ export const Modals: React.FC = () => {
                     <div className="min-w-0">
                       <p className="text-xs font-medium truncate">{a.name}</p>
                       <p className="text-[11px] text-zinc-500 font-mono-tabular">
-                        {a.type} · {(a.blob.size / 1048576).toFixed(2)} MB
+                        {a.type}, {(a.blob.size / 1048576).toFixed(2)} MB
                       </p>
                     </div>
                     <button
@@ -383,7 +426,7 @@ export const Modals: React.FC = () => {
                         if (o) o.subtext = e.target.value;
                       }, false)
                     }
-                    placeholder="Supporting editorial line..."
+                    placeholder="Supporting editorial line…"
                     className="w-full h-9 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
                   />
                 </div>
@@ -392,7 +435,7 @@ export const Modals: React.FC = () => {
               <div className="grid grid-cols-4 gap-2">
                 {(['x', 'y', 'start', 'end'] as const).map((k) => (
                   <div key={k}>
-                    <label className="block text-[11px] text-zinc-500 mb-1 uppercase">{k}</label>
+                    <label className="block text-xs text-zinc-600 dark:text-zinc-400 mb-1">{k}</label>
                     <input
                       type="number"
                       step={k === 'x' || k === 'y' ? 0.02 : 0.1}
@@ -448,7 +491,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Paste AI JSON Reply</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -535,7 +578,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Sandboxed Canvas2D FX</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -601,7 +644,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">{jsonSection ? `Edit ${jsonSection}` : 'Project JSON Inspector'}</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -775,7 +818,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Export Complete</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -832,12 +875,15 @@ export const Modals: React.FC = () => {
               <input
                 type="text"
                 autoFocus
+                aria-label="Search commands or clips"
+                name="commandSearch"
+                autoComplete="off"
                 value={cmdQuery}
                 onChange={(e) => setCmdQuery(e.target.value)}
-                placeholder="Type a command or clip..."
-                className="flex-1 h-10 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-sm focus:outline-none"
+                placeholder="Type a command or clip…"
+                className="flex-1 h-10 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />
-              <button type="button" onClick={close} className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -878,7 +924,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Project Health Check</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -894,7 +940,7 @@ export const Modals: React.FC = () => {
                       : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
                   }`}
                 >
-                  <span className="font-semibold uppercase mr-2">
+                  <span className="font-semibold mr-2">
                     {it.level === 'ok' ? 'OK' : it.level === 'bad' ? 'Fix' : 'Note'}
                   </span>
                   {it.text}
@@ -909,7 +955,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Project Statistics</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -919,7 +965,7 @@ export const Modals: React.FC = () => {
                 ['Total Duration', formatTC(totalDuration)],
                 ['Captions', project.captions.items.length],
                 ['Overlays', project.overlays.length],
-                ['Format', `${project.meta.ratio} · ${project.meta.res} · ${project.meta.fps} fps`],
+                ['Format', `${project.meta.ratio}, ${project.meta.res}, ${project.meta.fps} fps`],
                 ['Undo History', `${undoCount} step(s)`],
               ].map(([k, v]) => (
                 <div key={String(k)} className="flex items-center justify-between py-2.5">
@@ -936,7 +982,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Recovery Snapshots</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -962,7 +1008,7 @@ export const Modals: React.FC = () => {
                     <div>
                       <p className="text-xs font-semibold">{s.title}</p>
                       <p className="text-[11px] text-zinc-500 font-mono-tabular">
-                        {s.clips} clips · {new Date(s.t).toLocaleString()}
+                        {s.clips} clips, {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(s.t))}
                       </p>
                     </div>
                     <button
@@ -987,7 +1033,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Keyboard Shortcuts</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1018,7 +1064,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Rename Project</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1060,7 +1106,7 @@ export const Modals: React.FC = () => {
           <>
             <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h3 className="text-sm font-semibold">Install on iPhone or iPad</h3>
-              <button type="button" onClick={close} className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500">
+              <button type="button" onClick={close} aria-label="Close dialog" className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">
                 <X className="w-4 h-4" />
               </button>
             </div>

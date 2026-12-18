@@ -80,7 +80,7 @@ export const TopBar: React.FC = () => {
           aria-label="Back"
           data-help-title="Back Navigation"
           data-help-desc="Goes back cleanly through panels or returns to Your Projects."
-          className="w-9 h-10 sm:w-10 sm:h-10 rounded-lg text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors shrink-0"
+          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
@@ -91,21 +91,24 @@ export const TopBar: React.FC = () => {
             onClick={goForward}
             title="Forward"
             aria-label="Forward"
-            className="w-9 h-10 sm:w-10 sm:h-10 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors shrink-0"
+            className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors shrink-0"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => setActiveModal('rename')}
-          data-help-title="Project Name"
-          data-help-desc="Tap here anytime to rename your video project."
-          className="min-h-[28px] inline-flex items-center text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-500 truncate max-w-[74px] sm:max-w-[180px] px-1 transition-colors"
-        >
-          {project.meta.title || 'Untitled'}
-        </button>
+        <h1 className="min-w-0">
+          <button
+            type="button"
+            onClick={() => setActiveModal('rename')}
+            aria-label="Rename project"
+            data-help-title="Project Name"
+            data-help-desc="Tap here anytime to rename your video project."
+            className="min-h-[36px] inline-flex items-center text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-500 truncate max-w-[74px] sm:max-w-[180px] px-1 transition-colors"
+          >
+            {project.meta.title || 'Untitled'}
+          </button>
+        </h1>
       </div>
 
       {/* Center: Quick Ratio Selector (like reference Original v) */}
@@ -116,13 +119,13 @@ export const TopBar: React.FC = () => {
           aria-expanded={ratioOpen}
           data-help-title="Canvas Ratio"
           data-help-desc="Switches your video frame between 9:16 vertical, 1:1 square, 16:9 widescreen, or 5:4."
-          className="h-8 px-2 sm:px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-xs font-mono-tabular font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 inline-flex items-center gap-1 transition-colors"
+          className="min-h-[36px] px-2 sm:px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-xs font-mono-tabular font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 inline-flex items-center gap-1 transition-colors"
         >
           <span>{project.meta.ratio || '9:16'}</span>
         </button>
 
         {ratioOpen && (
-          <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-36 py-1 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-50 text-xs">
+          <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-36 py-1 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg z-50 text-xs">
             {RATIO_CHOICES.map((r) => (
               <button
                 key={r.id}
@@ -153,7 +156,7 @@ export const TopBar: React.FC = () => {
           aria-label="Undo"
           data-help-title="Undo Last Change"
           data-help-desc="Reverses your most recent edit so you can try ideas without worry."
-          className="w-9 h-10 sm:w-10 sm:h-10 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:opacity-35 flex items-center justify-center transition-colors"
+          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:opacity-35 flex items-center justify-center transition-colors"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -166,7 +169,7 @@ export const TopBar: React.FC = () => {
           aria-label="Redo"
           data-help-title="Redo Change"
           data-help-desc="Brings back an edit you just undid."
-          className="w-9 h-10 sm:w-10 sm:h-10 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:opacity-35 flex items-center justify-center transition-colors"
+          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 disabled:opacity-35 flex items-center justify-center transition-colors"
         >
           <Redo2 className="w-4 h-4" />
         </button>
@@ -181,7 +184,7 @@ export const TopBar: React.FC = () => {
           }}
           aria-pressed={guideMode}
           aria-label="What does each button do?"
-          className={`w-9 h-10 sm:w-10 sm:h-10 rounded-lg inline-flex items-center justify-center transition-colors ${
+          className={`w-11 h-11 sm:w-10 sm:h-10 rounded-lg inline-flex items-center justify-center transition-colors ${
             guideMode
               ? 'bg-blue-600 text-white'
               : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900'
@@ -196,13 +199,13 @@ export const TopBar: React.FC = () => {
             onClick={() => setMenuOpen((o) => !o)}
             aria-label="More studio tools"
             aria-expanded={menuOpen}
-            className="w-9 h-10 sm:w-10 sm:h-10 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors"
+            className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center justify-center transition-colors"
           >
             <MoreHorizontal className="w-4 h-4" />
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl z-50 text-xs">
+            <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg z-50 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -227,7 +230,7 @@ export const TopBar: React.FC = () => {
                   <Command className="w-3.5 h-3.5 text-zinc-400" />
                   <span>Quick Search</span>
                 </span>
-                <span className="font-mono-tabular text-[10px] text-zinc-400">⌘K</span>
+                <span className="font-mono-tabular text-[10px] text-zinc-500 dark:text-zinc-400">⌘K</span>
               </button>
 
               <button
@@ -299,7 +302,7 @@ export const TopBar: React.FC = () => {
           onClick={() => openEditorPanel(editorPanel === 'export' ? 'timeline' : 'export')}
           aria-label="Export video"
           title="Export video"
-          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors shrink-0 ${
+          className={`min-h-[40px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors shrink-0 ${
             editorPanel === 'export'
               ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950'
               : 'bg-blue-600 hover:bg-blue-500 text-white'
