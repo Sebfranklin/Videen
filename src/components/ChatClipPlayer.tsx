@@ -296,7 +296,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
             <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-zinc-950">
               <div className="w-24 h-1 rounded-full bg-zinc-800 overflow-hidden mb-2.5">
                 <div
-                  className="h-full bg-blue-600 transition-all duration-150"
+                  className="h-full bg-blue-600 transition-colors duration-150"
                   style={{ width: `${Math.max(8, entry.renderPct || 10)}%` }}
                 />
               </div>
@@ -359,7 +359,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
                 >
                   {playing ? <Pause className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
                   <span className="truncate max-w-[92px]">
-                    {isProposal ? `Sample · ${span?.label || 'Preview'}` : span?.label || 'Live'}
+                    {isProposal ? `Sample: ${span?.label || 'Preview'}` : span?.label || 'Live'}
                   </span>
                 </button>
                 <span className="font-mono-tabular text-[9px] text-white/75">
@@ -394,7 +394,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
               </div>
 
               {/* Interactive Bottom Scrub Bar */}
-              <div className="absolute inset-x-0 bottom-0 px-2 pb-1.5 pt-4 bg-gradient-to-t from-black/75 to-transparent">
+              <div className="absolute inset-x-0 bottom-0 px-2 pb-1.5 pt-4 bg-black/70">
                 <input
                   type="range"
                   min={0}
@@ -550,7 +550,7 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
             data-guide-bypass="true"
             onClick={() => setLightboxOpen(false)}
             aria-label="Close full screen clip"
-            className="absolute top-3 right-3 min-h-[40px] px-3.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xl"
+            className="absolute top-3 right-3 min-h-[40px] px-3.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg"
           >
             <X className="w-4 h-4" />
             <span>Exit Full Screen</span>
@@ -564,20 +564,20 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
               autoPlay
               loop
               playsInline
-              className="max-w-full max-h-[80dvh] rounded-xl bg-zinc-950 shadow-2xl"
+              className="max-w-full max-h-[80dvh] rounded-lg bg-zinc-950 shadow-lg"
             />
           ) : (
             <canvas
               ref={lightboxCanvasRef}
               onClick={toggle}
-              className="max-w-full max-h-[80dvh] rounded-xl bg-zinc-950 shadow-2xl cursor-pointer"
+              className="max-w-full max-h-[80dvh] rounded-lg bg-zinc-950 shadow-lg cursor-pointer"
             />
           )}
 
           {span && (
             <div className="mt-3 flex items-center gap-4 text-xs text-zinc-400 font-mono-tabular">
               <span>{span.label}</span>
-              <span aria-hidden="true">·</span>
+              
               <span>
                 {formatTC(windowRange.start)}–{formatTC(windowRange.end)}
               </span>

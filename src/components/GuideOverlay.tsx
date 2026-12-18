@@ -84,7 +84,7 @@ export const GuideOverlay: React.FC = () => {
       {guideTip && (
         <div
           data-guide-bypass="true"
-          className="fixed inset-0 z-[75] bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-[75] bg-black/50 overscroll-contain flex items-end sm:items-center justify-center p-3 sm:p-4"
           onClick={() => setGuideTip(null)}
           role="dialog"
           aria-modal="true"
@@ -92,7 +92,7 @@ export const GuideOverlay: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl p-4 space-y-3"
+            className="w-full max-w-sm rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg p-4 space-y-3"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
@@ -107,7 +107,7 @@ export const GuideOverlay: React.FC = () => {
                 type="button"
                 onClick={() => setGuideTip(null)}
                 aria-label="Close explanation"
-                className="w-8 h-8 rounded-lg text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

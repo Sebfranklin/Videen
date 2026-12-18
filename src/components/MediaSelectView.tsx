@@ -8,7 +8,6 @@ import {
   Maximize2,
   Music,
   Plus,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -145,7 +144,7 @@ export const MediaSelectView: React.FC = () => {
               onClick={() => createBlankProjectAndEdit({ replaceHistory: true })}
               className="min-h-[36px] px-3 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              <Film className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400" />
               <span>Blank</span>
             </button>
           )}
@@ -233,12 +232,12 @@ export const MediaSelectView: React.FC = () => {
                     }
                   }}
                   aria-pressed={isSelected}
-                  className={`relative aspect-square rounded-xl overflow-hidden bg-zinc-900 cursor-pointer select-none transition-all ${
+                  className={`relative aspect-square rounded-xl overflow-hidden bg-zinc-900 cursor-pointer select-none transition-colors ${
                     isSelected ? 'ring-2 ring-blue-500' : 'hover:opacity-95'
                   }`}
                 >
                   {a.thumbUrl ? (
-                    <img src={a.thumbUrl} alt={a.name} className="w-full h-full object-cover" />
+                    <img src={a.thumbUrl} alt={a.name} width={160} height={160} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center p-2 text-zinc-300 gap-1">
                       {a.type === 'audio' ? (
@@ -264,7 +263,7 @@ export const MediaSelectView: React.FC = () => {
                   </span>
 
                   {/* Bottom bar: duration + preview trigger */}
-                  <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/80 via-black/30 to-transparent flex items-center justify-between">
+                  <div className="absolute inset-x-0 bottom-0 p-1.5 bg-black/75 flex items-center justify-between">
                     <span className="font-mono-tabular text-[10px] font-semibold text-white">
                       {a.type === 'video' || a.type === 'audio' ? fmtDur(a.duration) : 'PHOTO'}
                     </span>
@@ -302,7 +301,7 @@ export const MediaSelectView: React.FC = () => {
               className="relative w-9 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0 ring-1 ring-white/15"
             >
               {a.thumbUrl ? (
-                <img src={a.thumbUrl} alt={a.name} className="w-full h-full object-cover" />
+                <img src={a.thumbUrl} alt={a.name} width={160} height={160} loading="lazy" decoding="async" className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-zinc-400">
                   <Music className="w-3.5 h-3.5" />
@@ -361,6 +360,9 @@ export const MediaSelectView: React.FC = () => {
                 <img
                   src={previewAsset.thumbUrl || URL.createObjectURL(previewAsset.blob)}
                   alt={previewAsset.name}
+                  width={720}
+                  height={405}
+                  decoding="async"
                   className="max-h-[55dvh] rounded-lg object-contain"
                 />
               )}

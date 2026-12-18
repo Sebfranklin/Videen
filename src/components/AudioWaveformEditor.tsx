@@ -351,7 +351,7 @@ export const AudioWaveformEditor: React.FC<AudioWaveformEditorProps> = ({
           </button>
 
           <span className="text-[11px] font-mono-tabular text-zinc-500 dark:text-zinc-400 truncate">
-            {formatTC(safeIn)} – {formatTC(safeOut)} · {clipTlDur.toFixed(1)}s
+            {formatTC(safeIn)} to {formatTC(safeOut)}, {clipTlDur.toFixed(1)}s
           </span>
         </div>
 

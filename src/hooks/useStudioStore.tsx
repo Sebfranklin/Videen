@@ -3956,7 +3956,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const prevUrl = exportResult?.url;
       const url = URL.createObjectURL(res.blob);
       const file = new File([res.blob], `royalcut-${Date.now()}.${res.ext}`, { type: res.mime });
-      const metaText = `${res.ext.toUpperCase()} · ${res.width}×${res.height} · ${(res.blob.size / 1048576).toFixed(2)} MB`;
+      const metaText = `${res.ext.toUpperCase()}, ${res.width}×${res.height}, ${(res.blob.size / 1048576).toFixed(2)} MB`;
       setExportResult({ url, file, ext: res.ext, metaText });
       if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
       setActiveModal('exportDone');

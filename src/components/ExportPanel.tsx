@@ -54,7 +54,7 @@ export const ExportPanel: React.FC = () => {
           <div>
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Save Finished Video</h2>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Estimated file size · {estBytes()}
+              Estimated file size: {estBytes()}
             </p>
           </div>
           <span className="font-mono-tabular text-xs text-zinc-500">{project.meta.ratio}</span>
@@ -169,7 +169,7 @@ export const ExportPanel: React.FC = () => {
             </div>
             <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
               <div
-                className="h-full bg-blue-600 transition-all duration-150"
+                className="h-full bg-blue-600 transition-colors duration-150"
                 style={{ width: `${exportProgress.pct}%` }}
               />
             </div>

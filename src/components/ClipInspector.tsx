@@ -238,7 +238,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
             onChange={(e) => setPasteInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && applyPaste()}
             placeholder='Paste transition ("fade 0.35"), motion ("zoomIn"), color ("cinema"), or FX JSON/JS…'
-            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           />
           <button
             type="button"
@@ -283,7 +283,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                   value={track.label || ''}
                   onFocus={saveUndoCheckpoint}
                   onChange={(e) => patchTrack((t) => { t.label = e.target.value; }, false)}
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 />
               </div>
 
@@ -551,7 +551,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                 </div>
                 <div className="text-[11px] text-zinc-500 font-mono-tabular">
                   {clipAudioBuf
-                    ? `Source ${clipAudioBuf.duration.toFixed(1)}s · Speed ${track.speed ?? 1}×`
+                    ? `Source ${clipAudioBuf.duration.toFixed(1)}s, speed ${track.speed ?? 1}×`
                     : meta?.hasAudio
                     ? 'Decoding audio waveform…'
                     : 'No embedded audio detected in this video clip'}
@@ -954,7 +954,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                       <div className="grid grid-cols-5 gap-1.5">
                         {(['scale', 'x', 'y', 'rot', 'opacity'] as const).map((k) => (
                           <div key={k}>
-                            <span className="block text-[10px] text-zinc-400 text-center">{k}</span>
+                            <span className="block text-[10px] text-zinc-600 dark:text-zinc-400 text-center">{k}</span>
                             <input
                               type="number"
                               step="any"
