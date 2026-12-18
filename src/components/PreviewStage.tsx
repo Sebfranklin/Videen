@@ -155,7 +155,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             data-guide-bypass="true"
             onClick={() => setFocusMode(false)}
             aria-label="Exit full screen"
-            className="min-h-[38px] px-3 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-md shadow-xl"
+            className="min-h-[38px] px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg"
           >
             <X className="w-4 h-4" />
             <span>Exit Full Screen</span>
@@ -170,7 +170,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             onClick={() => setDragYMode(false)}
             data-help-title="Finish Moving Text"
             data-help-desc="Locks the caption height where you placed it."
-            className="h-7 px-2.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-semibold backdrop-blur-md"
+            className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-100 text-xs font-semibold"
           >
             Done Moving Text
           </button>
@@ -187,8 +187,15 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           ref={canvasRef}
           width={rw}
           height={rh}
-          role="img"
-          aria-label="Live video preview canvas"
+          role="button"
+          tabIndex={0}
+          aria-label="Video preview. Press Space to play or pause"
+          onKeyDown={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') {
+              e.preventDefault();
+              togglePlay();
+            }
+          }}
           data-help-title="Video Preview Screen"
           data-help-desc="Shows your live video. Tap the screen anytime to play or pause."
           onPointerDown={(e) => {
@@ -206,7 +213,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           onPointerUp={() => {
             draggingCapRef.current = false;
           }}
-          className="rounded bg-black ring-1 ring-white/10 shadow-2xl cursor-pointer touch-none block"
+          className="rounded bg-black ring-1 ring-white/10 shadow-lg cursor-pointer touch-none block focus-visible:ring-2 focus-visible:ring-blue-500"
         />
 
         {!focusMode && (
@@ -217,7 +224,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Full screen preview"
             data-help-title="Full Screen Preview"
             data-help-desc="Expands the video player across your entire screen so you can watch it clearly."
-            className="absolute bottom-2 right-2.5 z-20 w-11 h-11 rounded-lg bg-zinc-900/75 hover:bg-zinc-800 border border-white/15 text-white/90 hover:text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+            className="absolute bottom-2 right-2.5 z-20 w-11 h-11 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-white/15 text-white/90 hover:text-white flex items-center justify-center transition-colors"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -258,7 +265,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       >
         {/* Left: Timecode + Mobile Preview Collapse */}
         <div className="flex items-center gap-0.5 shrink-0">
-          <div className="font-mono-tabular text-[11px] text-zinc-400 whitespace-nowrap">
+          <div className="font-mono-tabular text-[11px] text-zinc-300 whitespace-nowrap">
             <span className="text-zinc-100 font-semibold">{formatTC(playhead)}</span>
             <span className="mx-0.5">/</span>
             <span>{formatTC(totalDuration)}</span>
@@ -280,7 +287,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               aria-label={compactStage ? 'Make preview bigger' : 'More bottom editing space'}
               data-help-title={compactStage ? 'Expand Video Screen' : 'More Bottom Space'}
               data-help-desc="Shrinks the video preview slightly so you get much more room for editing below."
-              className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors shrink-0 ${
+              className={`relative w-6 h-6 rounded-md flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-2 ${
                 compactStage
                   ? 'bg-blue-600/20 text-blue-400'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
@@ -300,7 +307,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Step back 0.1 seconds"
             data-help-title="Step Backward"
             data-help-desc="Moves the video backward by one-tenth of a second for exact cuts."
-            className="w-7 h-7 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-900 flex items-center justify-center transition-colors"
+            className="relative w-7 h-7 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-900 flex items-center justify-center transition-colors after:absolute after:-inset-1.5"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -311,7 +318,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label={playing ? 'Pause video' : 'Play video'}
             data-help-title={playing ? 'Pause Video' : 'Play Video'}
             data-help-desc="Plays or pauses your video preview with sound."
-            className="w-11 h-11 rounded-lg bg-white hover:bg-zinc-200 active:scale-95 text-zinc-950 flex items-center justify-center transition-all shrink-0 shadow"
+            className="w-11 h-11 rounded-lg bg-white hover:bg-zinc-200 active:scale-95 text-zinc-950 flex items-center justify-center transition-colors shrink-0 shadow"
           >
             {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>
@@ -323,7 +330,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Step forward 0.1 seconds"
             data-help-title="Step Forward"
             data-help-desc="Moves the video forward by one-tenth of a second for exact cuts."
-            className="w-7 h-7 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-900 flex items-center justify-center transition-colors"
+            className="relative w-7 h-7 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-900 flex items-center justify-center transition-colors after:absolute after:-inset-1.5"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -339,7 +346,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Video shape and frame guides"
             data-help-title="Video Shape, Loop & Guides"
             data-help-desc="Opens options for video shape (Tall 9:16, Square, Wide 16:9), Repeat/Loop, Move Text height, and Safe Guides."
-            className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+            className={`relative w-7 h-7 rounded-lg border flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-1.5 ${
               stageDrawerOpen
                 ? 'bg-blue-600 border-blue-600 text-white'
                 : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
@@ -356,7 +363,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Undo last edit"
             data-help-title="Undo Last Change"
             data-help-desc="Reverses your most recent edit right from the timeline."
-            className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/80 text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-400 disabled:border-zinc-800 disabled:bg-zinc-900/70 flex items-center justify-center transition-colors shrink-0"
+            className="relative w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/80 text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-400 disabled:border-zinc-800 disabled:bg-zinc-900/70 flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-1.5"
           >
             <Undo2 className="w-3.5 h-3.5" />
           </button>
@@ -369,7 +376,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             aria-label="Redo last edit"
             data-help-title="Redo Change"
             data-help-desc="Brings back an edit you just undid."
-            className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/80 text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-400 disabled:border-zinc-800 disabled:bg-zinc-900/70 flex items-center justify-center transition-colors shrink-0"
+            className="relative w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/80 text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-400 disabled:border-zinc-800 disabled:bg-zinc-900/70 flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-1.5"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>

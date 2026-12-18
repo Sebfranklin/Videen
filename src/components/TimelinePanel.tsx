@@ -508,7 +508,7 @@ export const TimelinePanel: React.FC = () => {
                 onChange={(e) => setPasteText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && submitInlinePaste(transTrack.id)}
                 placeholder='Paste transition ("fade 0.35", {"type":"zoom","sec":0.3}) or FX code…'
-                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-zinc-800 text-xs text-white placeholder:text-zinc-400 focus:outline-none"
+                className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-xs text-zinc-900 dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />
               <button
                 type="button"
@@ -648,11 +648,14 @@ export const TimelinePanel: React.FC = () => {
             <div className="flex items-center gap-1.5 px-1">
               <input
                 type="text"
+                aria-label="Paste motion, look, transition or FX code"
+                name="clipPaste"
+                autoComplete="off"
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && submitInlinePaste(selectedTrack.id)}
                 placeholder='Paste motion ("zoomIn"), look ("cinema"), transition JSON, or Canvas2D FX…'
-                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+                className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />
               <button
                 type="button"
@@ -962,7 +965,7 @@ export const TimelinePanel: React.FC = () => {
                                   }`}
                                 />
                                 <span
-                                  className={`relative h-6 w-6 rounded-full flex items-center justify-center shadow-md ring-2 transition-all ${
+                                  className={`relative h-6 w-6 rounded-full flex items-center justify-center shadow-md ring-2 transition-colors ${
                                     isTransSelected
                                       ? 'bg-amber-400 text-zinc-950 ring-amber-200 scale-110'
                                       : hasTrans
@@ -994,7 +997,7 @@ export const TimelinePanel: React.FC = () => {
                               onClick={() => selectClipOnTimeline(tr.id, i)}
                               onDoubleClick={() => openClipInspector(tr.id, 'basics')}
                               style={{ flex: Math.max(0.25, sp.dur) }}
-                              className={`relative h-full min-w-[58px] rounded-lg overflow-hidden text-left transition-all ${
+                              className={`relative h-full min-w-[58px] rounded-lg overflow-hidden text-left transition-colors ${
                                 isSelected
                                   ? 'ring-2 ring-amber-400'
                                   : isPlayingHere
@@ -1006,9 +1009,7 @@ export const TimelinePanel: React.FC = () => {
                                 <div
                                   className="absolute inset-0 opacity-85"
                                   style={{
-                                    background: `linear-gradient(135deg, ${tr.card?.bg1 || '#070B19'}, ${
-                                      tr.card?.bg2 || '#1D4ED8'
-                                    })`,
+                                    backgroundColor: tr.card?.bg1 || '#070B19',
                                   }}
                                 />
                               ) : meta?.thumbUrl ? (
@@ -1026,7 +1027,7 @@ export const TimelinePanel: React.FC = () => {
                                   )}
                                 </div>
                               )}
-                              <div className="relative z-10 h-full px-1.5 py-0.5 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex flex-col justify-between text-white">
+                              <div className="relative z-10 h-full px-1.5 py-0.5 bg-black/60 flex flex-col justify-between text-white">
                                 <span className="text-[10px] font-semibold truncate leading-tight">
                                   {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
                                 </span>
@@ -1040,11 +1041,32 @@ export const TimelinePanel: React.FC = () => {
                                 aria-valuemin={0.2}
                                 aria-valuemax={60}
                                 aria-valuenow={Math.round(sp.dur * 10) / 10}
+                                tabIndex={0}
                                 onPointerDown={(e) => beginClipTrim(e, tr, sp.dur)}
                                 onPointerMove={moveClipTrim}
                                 onPointerUp={endClipTrim}
                                 onPointerCancel={endClipTrim}
-                                className="absolute right-0 top-0 bottom-0 z-20 w-6 cursor-ew-resize touch-none flex items-center justify-end"
+                                onKeyDown={(e) => {
+                                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setSelectedTrackId(tr.id);
+                                  const meta = tr.asset ? assetMetaMap.get(tr.asset) : undefined;
+                                  const speed = Math.max(0.25, Math.min(4, Number(tr.speed) || 1));
+                                  const inPt = Number(tr.in) || 0;
+                                  const maxDur = tr.type === 'video' ? Math.max(0.2, ((meta?.duration || 600) - inPt) / speed) : 60;
+                                  const step = e.shiftKey ? 1 : 0.1;
+                                  const next = Math.max(0.2, Math.min(maxDur, sp.dur + (e.key === 'ArrowRight' ? step : -step)));
+                                  updateProject((d) => {
+                                    const target = d.tracks.find((x) => x.id === tr.id);
+                                    if (!target) return;
+                                    if (target.type === 'video') {
+                                      target.out = Number((inPt + next * speed).toFixed(2));
+                                    }
+                                    target.duration = Number(next.toFixed(2));
+                                  }, false);
+                                }}
+                                className="absolute right-0 top-0 bottom-0 z-20 w-6 cursor-ew-resize touch-none flex items-center justify-end focus-visible:ring-2 focus-visible:ring-blue-500"
                               >
                                 <span
                                   aria-hidden="true"
@@ -1108,9 +1130,7 @@ export const TimelinePanel: React.FC = () => {
                       <div
                         className="w-full h-full flex items-center justify-center p-1 text-center text-[8px] font-bold text-white leading-tight"
                         style={{
-                          background: `linear-gradient(135deg, ${tr.card?.bg1 || '#070B19'}, ${
-                            tr.card?.bg2 || '#1D4ED8'
-                          })`,
+                          backgroundColor: tr.card?.bg1 || '#070B19',
                         }}
                       >
                         {tr.card?.layout === 'visual'
@@ -1118,7 +1138,7 @@ export const TimelinePanel: React.FC = () => {
                           : (tr.card?.headline || tr.label || 'CARD').slice(0, 14)}
                       </div>
                     ) : meta?.thumbUrl ? (
-                      <img src={meta.thumbUrl} alt={tr.label} className="w-full h-full object-cover" />
+                      <img src={meta.thumbUrl} alt={tr.label} width={40} height={40} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                     ) : (
                       <Film className="w-4 h-4 text-zinc-500" />
                     )}
@@ -1129,7 +1149,7 @@ export const TimelinePanel: React.FC = () => {
                       {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
                     </div>
                     <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate font-mono-tabular">
-                      {metaParts.join(' · ')}
+                      {metaParts.join(', ')}
                     </div>
                   </div>
 
@@ -1203,6 +1223,9 @@ export const TimelinePanel: React.FC = () => {
           <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           <input
             type="text"
+            aria-label="Ask AI to edit the timeline"
+            name="quickPrompt"
+            autoComplete="off"
             value={quickPrompt}
             onChange={(e) => setQuickPrompt(e.target.value)}
             placeholder={
@@ -1210,7 +1233,7 @@ export const TimelinePanel: React.FC = () => {
                 ? `Ask AI about ${aiRefs.map((r) => r.label).join(' + ')}…`
                 : 'Ask AI to edit (e.g. warm look, smooth fade)…'
             }
-            className="flex-1 min-w-0 h-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+            className="flex-1 min-w-0 h-full bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           />
         </div>
         <button
@@ -1243,7 +1266,7 @@ export const TimelinePanel: React.FC = () => {
             </span>
           ) : project.tracks.length > 0 ? (
             <span>
-              Layout check · Text fits at: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
+              Layout check. Text fits at: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
             </span>
           ) : (
             <span>Tap + on track or use tools below</span>

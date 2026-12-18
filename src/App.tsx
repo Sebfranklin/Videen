@@ -13,7 +13,7 @@ import {
   Plus,
   Scissors,
   Sliders,
-  Sparkles,
+  Bot,
   Type,
   Wand2,
 } from 'lucide-react';
@@ -32,7 +32,8 @@ const ExportPanel = lazy(() => import('./components/ExportPanel').then((m) => ({
 const MediaSelectView = lazy(() => import('./components/MediaSelectView').then((m) => ({ default: m.MediaSelectView })));
 const Modals = lazy(() => import('./components/Modals').then((m) => ({ default: m.Modals })));
 
-const SPLIT_LS_KEY = 'royalcut_split_v1';
+const SPLIT_LS_KEY = 'videen_split_v1';
+const LEGACY_SPLIT_LS_KEY = 'royalcut_split_v1';
 const DEFAULT_SPLIT_X = 58;
 
 function useIsSplitViewport(): boolean {
@@ -90,7 +91,7 @@ const EditorShell: React.FC = () => {
   const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
   const [splitX, setSplitX] = useState<number>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || '{}');
+      const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || localStorage.getItem(LEGACY_SPLIT_LS_KEY) || '{}');
       const v = Number(saved.splitX);
       return Number.isFinite(v) ? Math.max(28, Math.min(76, v)) : DEFAULT_SPLIT_X;
     } catch {
@@ -99,7 +100,7 @@ const EditorShell: React.FC = () => {
   });
   const [splitY, setSplitY] = useState<number | null>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || '{}');
+      const saved = JSON.parse(localStorage.getItem(SPLIT_LS_KEY) || localStorage.getItem(LEGACY_SPLIT_LS_KEY) || '{}');
       const v = Number(saved.splitY);
       return saved.splitY != null && Number.isFinite(v) ? Math.max(15, Math.min(60, v)) : null;
     } catch {
@@ -212,7 +213,7 @@ const EditorShell: React.FC = () => {
     {
       id: 'ai',
       label: 'AI Studio',
-      Icon: Sparkles,
+      Icon: Bot,
       active: editorPanel === 'ai',
       onClick: () => openEditorPanel('ai'),
     },
@@ -298,6 +299,12 @@ const EditorShell: React.FC = () => {
 
   return (
     <div className="h-dvh w-full flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
+      <a
+        href="#workspace"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:top-2 focus:left-2 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-zinc-950 focus:shadow-lg"
+      >
+        Skip to editor workspace
+      </a>
       <TopBar />
 
       {/* Main Responsive Workspace with Hand-Draggable Demarcation */}
@@ -324,7 +331,7 @@ const EditorShell: React.FC = () => {
             role="separator"
             aria-orientation={isSplitViewport ? 'vertical' : 'horizontal'}
             aria-label="Drag to resize video player and editing panel"
-            title="Drag to resize · Double-tap to reset"
+            title="Drag to resize. Double-tap to reset"
             onPointerDown={startSplitDrag}
             onDoubleClick={() => (isSplitViewport ? setSplitX(DEFAULT_SPLIT_X) : setSplitY(null))}
             className={`touch-none select-none shrink-0 z-20 flex items-center justify-center transition-colors ${
@@ -341,7 +348,7 @@ const EditorShell: React.FC = () => {
           </div>
         )}
 
-        <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
+        <section id="workspace" tabIndex={-1} className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-zinc-950 overflow-hidden">
           {/* Sub-panel Navigation Bar (returns cleanly to Timeline via Back button or Hardware Back key) */}
           {!showInspector && editorPanel !== 'timeline' && (
             <div className="h-10 px-2.5 sm:px-4 border-b border-zinc-200/80 dark:border-zinc-800/70 flex items-center justify-between gap-2 shrink-0">
@@ -394,7 +401,7 @@ const EditorShell: React.FC = () => {
           {!showInspector && editorPanel === 'timeline' && (
             <nav
               aria-label="Scrollable Editing Tools"
-              className="border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md px-1.5 py-1 pb-safe shrink-0 z-20"
+              className="border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-950 px-1.5 py-1 pb-safe shrink-0 z-20"
             >
               <div className="relative">
                 <div
@@ -419,12 +426,6 @@ const EditorShell: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                {dockEdges.left && (
-                  <div className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-white dark:from-zinc-950 to-transparent" />
-                )}
-                {dockEdges.right && (
-                  <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white dark:from-zinc-950 to-transparent" />
-                )}
                 {dockEdges.left && (
                   <button
                     type="button"
@@ -468,10 +469,13 @@ const StudioRouter: React.FC = () => {
       <GuideOverlay />
       <OfflineIndicator />
 
+      <div className="sr-only" role={toast?.err ? 'alert' : 'status'} aria-live={toast?.err ? 'assertive' : 'polite'} aria-atomic="true">
+        {toast?.text || ''}
+      </div>
       {toast && (
         <div
-          role="status"
-          className={`fixed top-14 left-1/2 -translate-x-1/2 z-[70] px-3.5 py-2 rounded-xl text-xs font-medium shadow-xl border transition-all ${
+          aria-hidden="true"
+          className={`fixed top-14 left-1/2 -translate-x-1/2 z-[70] px-3.5 py-2 rounded-xl text-xs font-medium shadow-lg border transition-opacity ${
             toast.err
               ? 'bg-zinc-950 border-red-500/60 text-red-300'
               : 'bg-zinc-950 border-zinc-800 text-zinc-100'
