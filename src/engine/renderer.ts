@@ -11,6 +11,7 @@ import type {
   TimelineSpan,
   Track,
 } from '../types/studio';
+import { DEFAULT_TEXT_FONT, resolveFontCss } from './fonts';
 import {
   BUILTIN_FX,
   DEFAULT_ANIM_VAULT,
@@ -21,6 +22,7 @@ import {
 
 export const RATIOS: Record<AspectRatio, [number, number]> = {
   '9:16': [720, 1280],
+  '4:5': [720, 900],
   '1:1': [720, 720],
   '16:9': [1280, 720],
   '5:4': [900, 720],
@@ -75,7 +77,7 @@ export const emptyProject = (): Project => ({
   captions: {
     style: {
       preset: 'classic',
-      font: '"DM Sans", -apple-system, sans-serif',
+      font: DEFAULT_TEXT_FONT,
       size: 40,
       y: 0.78,
       color: '#FFFFFF',
@@ -371,7 +373,7 @@ function drawProceduralCard(
   ctx.textAlign = al;
   ctx.textBaseline = 'middle';
 
-  const cardFont = c.font?.trim() || '"DM Sans", sans-serif';
+  const cardFont = resolveFontCss(c.font);
   let hs = Math.round((lay === 'bold' ? 66 : 54) * s * heightScale);
   let hl: string[] = [];
   for (let pass = 0; pass < 6; pass++) {
@@ -680,8 +682,10 @@ function drawOverlays(
     const rawOvY = rSlot?.y ?? ov.y ?? 0.14;
     const subText = !isWatermark && ov.subtext ? ov.subtext.trim() : '';
 
+    const ovFont = resolveFontCss(ov.font);
+
     ctx.save();
-    const cacheKey = `${w}x${h}|${kind}|${rawOvSize}|${ov.text}|${subText}`;
+    const cacheKey = `${w}x${h}|${kind}|${rawOvSize}|${ovFont}|${ov.text}|${subText}`;
     let layout = overlayLayoutCache.get(cacheKey);
     if (!layout) {
       const baseDefault =
@@ -691,13 +695,13 @@ function drawOverlays(
         : Math.round(Math.max(26, Math.min(84, rawOvSize || baseDefault)) * s * heightScale);
 
       const maxTextW = Math.max(120 * s, w - marginX * 2 - (kind === 'headline' ? 16 : 44) * s);
-      ctx.font = `${kind === 'headline' ? 800 : 700} ${sz}px "DM Sans", sans-serif`;
+      ctx.font = `${kind === 'headline' ? 800 : 700} ${sz}px ${ovFont}`;
       let lines = isWatermark ? [ov.text] : wrapLines(ctx, ov.text, maxTextW, 3);
       let maxLineW = Math.max(1, ...lines.map((l) => ctx.measureText(l).width));
       if (maxLineW > maxTextW) {
         const shrink = Math.max(0.75, maxTextW / maxLineW);
         sz = Math.max(Math.round((isWatermark ? 15 : 22) * s), Math.floor(sz * shrink));
-        ctx.font = `${kind === 'headline' ? 800 : 700} ${sz}px "DM Sans", sans-serif`;
+        ctx.font = `${kind === 'headline' ? 800 : 700} ${sz}px ${ovFont}`;
         lines = isWatermark ? [ov.text] : wrapLines(ctx, ov.text, maxTextW, 3);
         maxLineW = Math.min(maxTextW, Math.max(1, ...lines.map((l) => ctx.measureText(l).width)));
       }
@@ -706,7 +710,7 @@ function drawOverlays(
       let subLines: string[] = [];
       let subMaxW = 0;
       if (subText) {
-        ctx.font = `500 ${subSz}px "DM Sans", sans-serif`;
+        ctx.font = `500 ${subSz}px ${ovFont}`;
         subLines = wrapLines(ctx, subText, maxTextW, 2);
         subMaxW = Math.max(0, ...subLines.map((l) => ctx.measureText(l).width));
       }
@@ -817,7 +821,7 @@ function drawOverlays(
       ctx.globalAlpha *= 0.78;
       ctx.shadowColor = 'rgba(0,0,0,.65)';
       ctx.shadowBlur = 8 * s;
-      ctx.font = `700 ${sz}px "DM Sans", sans-serif`;
+      ctx.font = `700 ${sz}px ${ovFont}`;
       ctx.fillStyle = ov.color || '#FFFFFF';
       ctx.fillText(lines[0], 0, 0, maxTextW);
     } else if (kind === 'headline') {
@@ -834,7 +838,7 @@ function drawOverlays(
       ctx.shadowColor = isDarkInk ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.65)';
       ctx.shadowBlur = 12 * s;
       ctx.shadowOffsetY = 2 * s;
-      ctx.font = `800 ${sz}px "DM Sans", sans-serif`;
+      ctx.font = `800 ${sz}px ${ovFont}`;
       ctx.fillStyle = ov.color || '#FFFFFF';
       lines.forEach((ln, idx) => ctx.fillText(ln, 0, textTopY + idx * lh, maxTextW));
 
@@ -843,7 +847,7 @@ function drawOverlays(
         ctx.shadowBlur = 0;
         ctx.fillStyle = ov.bg || '#2563EB';
         ctx.fillRect(-26 * s, ruleY, 52 * s, 3 * s);
-        ctx.font = `500 ${subSz}px "DM Sans", sans-serif`;
+        ctx.font = `500 ${subSz}px ${ovFont}`;
         ctx.fillStyle = ov.color || '#FFFFFF';
         subLines.forEach((ln, idx) =>
           ctx.fillText(ln, 0, ruleY + 10 * s + subLh / 2 + idx * subLh, maxTextW)
@@ -869,14 +873,14 @@ function drawOverlays(
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const txLeft = -bw / 2 + padX + 4 * s;
-      ctx.font = `700 ${sz}px "DM Sans", sans-serif`;
+      ctx.font = `700 ${sz}px ${ovFont}`;
       ctx.fillStyle = ov.color || '#FFFFFF';
       lines.forEach((ln, idx) => ctx.fillText(ln, txLeft, textTopY + idx * lh, maxTextW));
 
       if (subLines.length) {
         const subY0 = textTopY + (lines.length - 0.5) * lh + 8 * s + subLh / 2;
         ctx.globalAlpha *= 0.86;
-        ctx.font = `500 ${subSz}px "DM Sans", sans-serif`;
+        ctx.font = `500 ${subSz}px ${ovFont}`;
         subLines.forEach((ln, idx) => ctx.fillText(ln, txLeft, subY0 + idx * subLh, maxTextW));
       }
     } else {
@@ -891,14 +895,14 @@ function drawOverlays(
       }
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${sz}px "DM Sans", sans-serif`;
+      ctx.font = `700 ${sz}px ${ovFont}`;
       ctx.fillStyle = ov.color || '#FFFFFF';
       const xShift = kind === 'lower3rd' ? 3 * s : 0;
       lines.forEach((ln, idx) => ctx.fillText(ln, xShift, textTopY + idx * lh, maxTextW));
       if (subLines.length) {
         const subY0 = textTopY + (lines.length - 0.5) * lh + 6 * s + subLh / 2;
         ctx.globalAlpha *= 0.88;
-        ctx.font = `500 ${subSz}px "DM Sans", sans-serif`;
+        ctx.font = `500 ${subSz}px ${ovFont}`;
         subLines.forEach((ln, idx) => ctx.fillText(ln, xShift, subY0 + idx * subLh, maxTextW));
       }
     }
@@ -948,7 +952,7 @@ function drawCaptions(
   if (!pausedPreview) {
     al *= Math.min(1, rem / 0.12);
   }
-  const fam = st.font || '"DM Sans", sans-serif';
+  const fam = resolveFontCss(st.font);
   const pad = 18 * s;
   const mx = w * 0.88 - pad * 2;
   const baseFs = Math.round((st.size || 40) * s * heightScale);

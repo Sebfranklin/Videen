@@ -22,6 +22,7 @@ import { formatTC, useStudio } from '../hooks/useStudioStore';
 
 const RATIO_OPTIONS: Array<{ id: AspectRatio; label: string }> = [
   { id: '9:16', label: '9:16 Tall' },
+  { id: '4:5', label: '4:5 Portrait' },
   { id: '1:1', label: '1:1 Square' },
   { id: '16:9', label: '16:9 Wide' },
   { id: '5:4', label: '5:4 Classic' },

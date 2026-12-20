@@ -251,11 +251,15 @@ export const ChatSlideCard: React.FC<ChatSlideCardProps> = ({
 
             <div className="space-y-1">
               <span className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Font</span>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1">
                 {(
                   [
                     ['sans', 'Sans'],
+                    ['geometric', 'Geometric'],
                     ['serif', 'Serif'],
+                    ['editorial', 'Editorial'],
+                    ['condensed', 'Condensed'],
+                    ['display', 'Display'],
                     ['mono', 'Mono'],
                   ] as const
                 ).map(([id, label]) => (

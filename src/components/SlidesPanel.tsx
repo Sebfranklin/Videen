@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useStudio } from '../hooks/useStudioStore';
+import { detectClosestSlideFormat } from '../engine/mediaRatio';
 import {
   MAX_SLIDES_PER_DECK,
   SLIDE_FORMATS,
@@ -240,8 +241,38 @@ export const SlidesPanel: React.FC = () => {
         notify('Could not read that image file', true);
         return;
       }
-      updateSlide(safeIndex, { imageDataUrl: safe, bgKind: 'image' });
-      notify('Background image attached');
+      const probe = new Image();
+      probe.onload = () => {
+        const detected = detectClosestSlideFormat(probe.naturalWidth, probe.naturalHeight, slideDeck.format);
+        const shouldAdapt = detected !== slideDeck.format;
+        setSlideDeck((prev) => {
+          const nextFormat = shouldAdapt ? detected : prev.format;
+          return {
+            ...prev,
+            format: nextFormat,
+            status: 'storyboard',
+            slides: prev.slides.map((s, idx) => {
+              const updated =
+                idx === safeIndex ? { ...s, imageDataUrl: safe, bgKind: 'image' as const } : s;
+              if (!shouldAdapt) return updated;
+              return nextFormat === '16:9'
+                ? { ...updated, layout: 'thumbnail', showSwipeCue: false }
+                : { ...updated, layout: updated.layout === 'thumbnail' ? 'poster' : updated.layout };
+            }),
+            updatedAt: Date.now(),
+          };
+        });
+        notify(
+          shouldAdapt
+            ? `Attached image and adapted deck to ${SLIDE_FORMATS[detected].shortLabel}`
+            : 'Background image attached'
+        );
+      };
+      probe.onerror = () => {
+        updateSlide(safeIndex, { imageDataUrl: safe, bgKind: 'image' });
+        notify('Background image attached');
+      };
+      probe.src = safe;
     };
     reader.readAsDataURL(file);
   };
@@ -470,7 +501,11 @@ export const SlidesPanel: React.FC = () => {
               className="min-h-[34px] px-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="sans">IBM Plex Sans</option>
+              <option value="geometric">Futura Geometric</option>
               <option value="serif">Georgia Serif</option>
+              <option value="editorial">Baskerville Editorial</option>
+              <option value="condensed">Impact Condensed</option>
+              <option value="display">Heavy Display</option>
               <option value="mono">IBM Plex Mono</option>
             </select>
           </div>

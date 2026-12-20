@@ -95,6 +95,8 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
       ? 'aspect-video max-w-[460px]'
       : ratio === '1:1'
       ? 'aspect-square max-w-[330px]'
+      : ratio === '4:5'
+      ? 'aspect-[4/5] max-w-[295px]'
       : ratio === '5:4'
       ? 'aspect-[5/4] max-w-[350px]'
       : 'aspect-[9/16] max-w-[255px]'
@@ -102,6 +104,8 @@ export const ChatClipPlayer: React.FC<ChatClipPlayerProps> = ({
     ? 'aspect-video max-w-[310px]'
     : ratio === '1:1'
     ? 'aspect-square max-w-[240px]'
+    : ratio === '4:5'
+    ? 'aspect-[4/5] max-w-[215px]'
     : ratio === '5:4'
     ? 'aspect-[5/4] max-w-[260px]'
     : 'aspect-[9/16] max-w-[185px]';

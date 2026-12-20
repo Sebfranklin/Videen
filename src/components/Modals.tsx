@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { OverlayAnim, OverlayKind } from '../types/studio';
 import { extractJsonPayload } from '../engine/aiBridge';
+import { DEFAULT_TEXT_FONT, TEXT_FONT_GROUPS, TEXT_FONTS, resolveFontCss } from '../engine/fonts';
 import { emptyProject } from '../engine/renderer';
 import { DEFAULT_VAULT } from '../engine/sandboxFx';
 import { formatTC, useStudio } from '../hooks/useStudioStore';
@@ -431,6 +432,35 @@ export const Modals: React.FC = () => {
                   />
                 </div>
               )}
+
+              <div>
+                <label htmlFor="overlay-font-select" className="block text-xs text-zinc-500 mb-1">
+                  Font
+                </label>
+                <select
+                  id="overlay-font-select"
+                  name="overlay-font-select"
+                  value={resolveFontCss(overlay.font || DEFAULT_TEXT_FONT)}
+                  style={{ fontFamily: resolveFontCss(overlay.font || DEFAULT_TEXT_FONT) }}
+                  onChange={(e) =>
+                    updateProject((d) => {
+                      const o = d.overlays.find((x) => x.id === overlay.id);
+                      if (o) o.font = e.target.value;
+                    })
+                  }
+                  className="w-full h-10 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                >
+                  {TEXT_FONT_GROUPS.map((group) => (
+                    <optgroup key={group} label={group}>
+                      {TEXT_FONTS.filter((f) => f.category === group).map((f) => (
+                        <option key={f.id} value={f.css}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
 
               <div className="grid grid-cols-4 gap-2">
                 {(['x', 'y', 'start', 'end'] as const).map((k) => (

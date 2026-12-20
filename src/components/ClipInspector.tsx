@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { CardLayout, EaseMode, FitMode, LookMode, Track, TransitionType } from '../types/studio';
+import { DEFAULT_TEXT_FONT, TEXT_FONT_GROUPS, TEXT_FONTS, resolveFontCss } from '../engine/fonts';
 import { ANIM_PRESETS } from '../engine/renderer';
 import { BUILTIN_FX, DEFAULT_ANIM_VAULT, DEFAULT_TRANS_VAULT, DEFAULT_VAULT } from '../engine/sandboxFx';
 import { InspectorTab, useStudio } from '../hooks/useStudioStore';
@@ -493,7 +494,8 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     <select
                       id="card-font-select"
                       name="card-font-select"
-                      value={track.card?.font || '"IBM Plex Sans", system-ui, sans-serif'}
+                      value={resolveFontCss(track.card?.font || DEFAULT_TEXT_FONT)}
+                      style={{ fontFamily: resolveFontCss(track.card?.font || DEFAULT_TEXT_FONT) }}
                       onChange={(e) =>
                         patchTrack((t) => {
                           if (t.card) t.card.font = e.target.value;
@@ -501,10 +503,15 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                       }
                       className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
                     >
-                      <option value='"IBM Plex Sans", system-ui, sans-serif'>IBM Plex Sans</option>
-                      <option value='Georgia, "Times New Roman", serif'>Georgia Serif</option>
-                      <option value='"IBM Plex Mono", ui-monospace, monospace'>IBM Plex Mono</option>
-                      <option value='"DM Sans", sans-serif'>DM Sans</option>
+                      {TEXT_FONT_GROUPS.map((group) => (
+                        <optgroup key={group} label={group}>
+                          {TEXT_FONTS.filter((f) => f.category === group).map((f) => (
+                            <option key={f.id} value={f.css}>
+                              {f.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
                     </select>
                   </div>
                   <div>

@@ -129,8 +129,8 @@ Return ONE fenced \`json\` block with this exact shape, then at most one short s
 \`\`\`
 
 ## Supported Ops
-patch_meta          {"op":"patch_meta","patch":{"title":"","ratio":"9:16|1:1|16:9|5:4","fps":24|30,"res":"720p|1080p","bg":"#07090F","fill":true}}
-adapt_ratio         {"op":"adapt_ratio","ratio":"16:9|9:16|1:1|5:4","smartFit":true}
+patch_meta          {"op":"patch_meta","patch":{"title":"","ratio":"9:16|4:5|1:1|16:9|5:4","fps":24|30,"res":"720p|1080p","bg":"#07090F","fill":true}}
+adapt_ratio         {"op":"adapt_ratio","ratio":"16:9|9:16|4:5|1:1|5:4","smartFit":true}
 add_track           {"op":"add_track","index":0,"track":{...}}
 update_track        {"op":"update_track","id":"t1","patch":{...}}
 split_track         {"op":"split_track","id":"t1","atSec":1.5}
@@ -689,7 +689,7 @@ export function sanitizeProject(rawProj: Project, assetMetaMap: Map<string, Asse
       let responsive: OverlayItem['responsive'];
       if (o.responsive && typeof o.responsive === 'object') {
         const cleaned: NonNullable<OverlayItem['responsive']> = {};
-        (['9:16', '1:1', '16:9', '5:4'] as AspectRatio[]).forEach((rk) => {
+        (['9:16', '4:5', '1:1', '16:9', '5:4'] as AspectRatio[]).forEach((rk) => {
           const slot = o.responsive?.[rk];
           if (slot && typeof slot === 'object') {
             cleaned[rk] = {
@@ -715,6 +715,7 @@ export function sanitizeProject(rawProj: Project, assetMetaMap: Map<string, Asse
         size,
         color,
         bg,
+        ...(typeof o.font === 'string' && o.font.trim() ? { font: o.font.trim().slice(0, 120) } : {}),
         anim,
         ...(responsive ? { responsive } : {}),
       };

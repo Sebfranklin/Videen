@@ -21,6 +21,7 @@ import { useStudio } from '../hooks/useStudioStore';
 
 const RATIO_CHOICES: Array<{ id: AspectRatio; label: string }> = [
   { id: '9:16', label: '9:16' },
+  { id: '4:5', label: '4:5' },
   { id: '1:1', label: '1:1' },
   { id: '16:9', label: '16:9' },
   { id: '5:4', label: '5:4' },
@@ -118,7 +119,7 @@ export const TopBar: React.FC = () => {
           onClick={() => setRatioOpen((o) => !o)}
           aria-expanded={ratioOpen}
           data-help-title="Canvas Ratio"
-          data-help-desc="Switches your video frame between 9:16 vertical, 1:1 square, 16:9 widescreen, or 5:4."
+          data-help-desc="Switches your video frame between 9:16 vertical, 4:5 portrait, 1:1 square, 16:9 widescreen, or 5:4."
           className="min-h-[36px] px-2 sm:px-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-xs font-mono-tabular font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 inline-flex items-center gap-1 transition-colors"
         >
           <span>{project.meta.ratio || '9:16'}</span>

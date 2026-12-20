@@ -1,7 +1,7 @@
 export type SlideFormatId = '4:5' | '3:4' | '1:1' | '9:16' | '16:9';
 export type SlideLayout = 'poster' | 'split' | 'editorial' | 'card' | 'thumbnail';
 export type SlideBgKind = 'solid' | 'gradient' | 'grid' | 'dots' | 'image';
-export type SlideFontFamily = 'sans' | 'serif' | 'mono';
+export type SlideFontFamily = 'sans' | 'serif' | 'mono' | 'editorial' | 'geometric' | 'condensed' | 'display';
 export type SlideMotif = 'none' | 'orbit' | 'bars' | 'frame' | 'compass' | 'grid';
 export type SlideDeckStatus = 'storyboard' | 'approved';
 export type SlideLookId = 'swiss-grid' | 'night-press' | 'field-note';
@@ -109,7 +109,7 @@ const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0
 const VALID_FORMATS = new Set<SlideFormatId>(['4:5', '3:4', '1:1', '9:16', '16:9']);
 const VALID_LAYOUTS = new Set<SlideLayout>(['poster', 'split', 'editorial', 'card', 'thumbnail']);
 const VALID_BG_KINDS = new Set<SlideBgKind>(['solid', 'gradient', 'grid', 'dots', 'image']);
-const VALID_FONTS = new Set<SlideFontFamily>(['sans', 'serif', 'mono']);
+const VALID_FONTS = new Set<SlideFontFamily>(['sans', 'serif', 'mono', 'editorial', 'geometric', 'condensed', 'display']);
 const VALID_MOTIFS = new Set<SlideMotif>(['none', 'orbit', 'bars', 'frame', 'compass', 'grid']);
 
 export function normalizeHex(value: unknown, fallback: string): string {
@@ -158,6 +158,14 @@ export function slideFontCss(family: SlideFontFamily): string {
   switch (family) {
     case 'serif':
       return 'Georgia, "Times New Roman", serif';
+    case 'editorial':
+      return '"Baskerville", "Book Antiqua", Georgia, serif';
+    case 'geometric':
+      return '"Futura", "Century Gothic", "Avenir Next", "Avenir", sans-serif';
+    case 'condensed':
+      return '"Impact", "Haettenschweiler", "Arial Narrow", sans-serif';
+    case 'display':
+      return '"Arial Black", "Segoe UI Black", "IBM Plex Sans", sans-serif';
     case 'mono':
       return '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
     default:

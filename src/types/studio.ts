@@ -1,6 +1,6 @@
 import type { SlideDeck } from '../engine/slideDeck';
 
-export type AspectRatio = '9:16' | '1:1' | '16:9' | '5:4';
+export type AspectRatio = '9:16' | '4:5' | '1:1' | '16:9' | '5:4';
 export type FitMode = 'cover' | 'contain' | 'contain-blur';
 export type LookMode = 'none' | 'cinema' | 'vivid' | 'warm' | 'royal' | 'noir';
 export type EaseMode = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'spring' | 'bounce' | 'expoOut' | 'expoIn';
@@ -143,6 +143,7 @@ export interface OverlayItem {
   size: number;
   color: string;
   bg: string;
+  font?: string;
   anim?: OverlayAnim;
   responsive?: Partial<Record<AspectRatio, OverlayResponsiveSlot>>;
 }

@@ -41,7 +41,7 @@ const MAX_ZIP_BASE64_CHARS = Math.ceil((MAX_ZIP_BUNDLE_BYTES * 4) / 3) + 64;
 const MAX_OPS_STRING_CHARS = 512 * 1024;
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-const RatioSchema = z.enum(['9:16', '1:1', '16:9', '5:4']);
+const RatioSchema = z.enum(['9:16', '4:5', '1:1', '16:9', '5:4']);
 const ResSchema = z.enum(['720p', '1080p']);
 const FpsSchema = z.union([z.literal(24), z.literal(30)]);
 const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{3,8}$/);

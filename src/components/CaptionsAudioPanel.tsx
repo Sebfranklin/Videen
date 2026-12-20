@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CaptionAnim, CaptionPreset } from '../types/studio';
 import { findCalmOverlaySpot, formatTC, parseCaptionText } from '../engine/aiBridge';
+import { DEFAULT_TEXT_FONT, TEXT_FONT_GROUPS, TEXT_FONTS, resolveFontCss } from '../engine/fonts';
 import {
   clearWhistleCache,
   downloadWhistleModel,
@@ -700,83 +701,115 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
-          <div>
-            <label htmlFor="cap-size" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
-              Size (px)
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+          <div className="sm:col-span-2">
+            <label htmlFor="cap-font" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+              Font
             </label>
-            <input
-              id="cap-size"
-              name="captionSize"
-              type="number"
-              aria-label="Caption font size in pixels"
-              min={16}
-              max={88}
-              value={st.size}
+            <select
+              id="cap-font"
+              name="captionFont"
+              aria-label="Caption font family"
+              value={resolveFontCss(st.font || DEFAULT_TEXT_FONT)}
+              style={{ fontFamily: resolveFontCss(st.font || DEFAULT_TEXT_FONT) }}
               onChange={(e) =>
                 updateProject((d) => {
-                  d.captions.style.size = Math.max(16, Math.min(88, Number(e.target.value) || 40));
+                  d.captions.style.font = e.target.value;
                 })
               }
-              className="w-full h-8 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
-            />
+              className="w-full h-8 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+            >
+              {TEXT_FONT_GROUPS.map((group) => (
+                <optgroup key={group} label={group}>
+                  {TEXT_FONTS.filter((f) => f.category === group).map((f) => (
+                    <option key={f.id} value={f.css}>
+                      {f.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
           </div>
-          <div>
-            <label htmlFor="cap-y" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
-              Position Y
-            </label>
-            <input
-              id="cap-y"
-              name="captionY"
-              type="number"
-              aria-label="Caption vertical position (0.08 top to 0.92 bottom)"
-              min={0.08}
-              max={0.92}
-              step={0.02}
-              value={st.y}
-              onChange={(e) =>
-                updateProject((d) => {
-                  d.captions.style.y = Math.max(0.08, Math.min(0.92, Number(e.target.value) || 0.78));
-                })
-              }
-              className="w-full h-8 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
-            />
-          </div>
-          <div>
-            <label htmlFor="cap-color" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
-              Color
-            </label>
-            <input
-              id="cap-color"
-              name="captionColor"
-              type="color"
-              aria-label="Caption text color"
-              value={st.color}
-              onChange={(e) =>
-                updateProject((d) => {
-                  d.captions.style.color = e.target.value;
-                })
-              }
-              className="w-full h-8 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-0.5 cursor-pointer"
-            />
-          </div>
-          <div>
-            <label htmlFor="cap-highlight" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
-              Active
-            </label>
-            <input
-              id="cap-highlight"
-              name="captionHighlight"
-              type="color"
-              aria-label="Caption active word highlight color"
-              value={st.highlight}
-              onChange={(e) =>
-                updateProject((d) => {
-                  d.captions.style.highlight = e.target.value;
-                })
-              }
-              className="w-full h-8 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-0.5 cursor-pointer"
-            />
+          <div className="grid grid-cols-4 sm:grid-cols-3 sm:col-span-3 gap-2">
+            <div>
+              <label htmlFor="cap-size" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                Size
+              </label>
+              <input
+                id="cap-size"
+                name="captionSize"
+                type="number"
+                aria-label="Caption font size in pixels"
+                min={16}
+                max={88}
+                value={st.size}
+                onChange={(e) =>
+                  updateProject((d) => {
+                    d.captions.style.size = Math.max(16, Math.min(88, Number(e.target.value) || 40));
+                  })
+                }
+                className="w-full h-8 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="cap-y" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                Pos Y
+              </label>
+              <input
+                id="cap-y"
+                name="captionY"
+                type="number"
+                aria-label="Caption vertical position (0.08 top to 0.92 bottom)"
+                min={0.08}
+                max={0.92}
+                step={0.02}
+                value={st.y}
+                onChange={(e) =>
+                  updateProject((d) => {
+                    d.captions.style.y = Math.max(0.08, Math.min(0.92, Number(e.target.value) || 0.78));
+                  })
+                }
+                className="w-full h-8 px-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-tabular"
+              />
+            </div>
+            <div className="col-span-2 sm:col-span-1 grid grid-cols-2 gap-1.5">
+              <div>
+                <label htmlFor="cap-color" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                  Color
+                </label>
+                <input
+                  id="cap-color"
+                  name="captionColor"
+                  type="color"
+                  aria-label="Caption text color"
+                  value={st.color}
+                  onChange={(e) =>
+                    updateProject((d) => {
+                      d.captions.style.color = e.target.value;
+                    })
+                  }
+                  className="w-full h-8 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-0.5 cursor-pointer"
+                />
+              </div>
+              <div>
+                <label htmlFor="cap-highlight" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                  Active
+                </label>
+                <input
+                  id="cap-highlight"
+                  name="captionHighlight"
+                  type="color"
+                  aria-label="Caption active word highlight color"
+                  value={st.highlight}
+                  onChange={(e) =>
+                    updateProject((d) => {
+                      d.captions.style.highlight = e.target.value;
+                    })
+                  }
+                  className="w-full h-8 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-0.5 cursor-pointer"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </section>

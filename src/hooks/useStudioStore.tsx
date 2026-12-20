@@ -36,6 +36,7 @@ import {
   sanitizeSlideDeck,
   slideFontCss,
 } from '../engine/slideDeck';
+import { chooseAdaptiveFit, detectClosestProjectRatio } from '../engine/mediaRatio';
 import { exportSlideAsPngBlob } from '../engine/slideExport';
 import { FLYER_CAROUSEL_SKILL_ID, UNVIBE_SKILL_ID } from '../engine/slideSkills';
 import {
@@ -461,16 +462,23 @@ function summarizeProjectRecord(
 }
 
 function inferRatioFromAssets(list: AssetMeta[]): AspectRatio {
-  const visual = list.find((a) => a.type === 'video' || a.type === 'image');
-  if (!visual || !visual.width || !visual.height) return '9:16';
-  const r = visual.width / visual.height;
-  if (r > 1.25) return '16:9';
-  if (r < 0.85) return '9:16';
-  return '1:1';
+  const visual = list.find((a) => (a.type === 'video' || a.type === 'image') && a.width > 0 && a.height > 0);
+  if (!visual) return '9:16';
+  return detectClosestProjectRatio(visual.width, visual.height, '9:16');
 }
 
-function buildTrackFromAsset(asset: AssetMeta, hasPrev: boolean, fillScreen = true): Track | null {
+function buildTrackFromAsset(
+  asset: AssetMeta,
+  hasPrev: boolean,
+  fillScreen = true,
+  canvasRatio?: AspectRatio
+): Track | null {
   const lbl = asset.name.replace(/\.[^.]+$/, '');
+  const fit = canvasRatio
+    ? chooseAdaptiveFit(asset.width, asset.height, canvasRatio, fillScreen)
+    : fillScreen
+      ? 'cover'
+      : 'contain';
   if (asset.type === 'video') {
     return {
       id: 't_' + Math.random().toString(36).slice(2, 7),
@@ -481,7 +489,7 @@ function buildTrackFromAsset(asset: AssetMeta, hasPrev: boolean, fillScreen = tr
       out: Number(Math.min(asset.duration || 4, 10).toFixed(2)),
       speed: 1,
       vol: asset.hasAudio ? 1 : 0,
-      fit: fillScreen ? 'cover' : 'contain',
+      fit,
       look: 'none',
       brightness: 0,
       contrast: 0,
@@ -497,7 +505,7 @@ function buildTrackFromAsset(asset: AssetMeta, hasPrev: boolean, fillScreen = tr
       asset: asset.id,
       label: lbl,
       duration: 2.8,
-      fit: fillScreen ? 'cover' : 'contain',
+      fit,
       look: 'none',
       brightness: 0,
       contrast: 0,
@@ -2045,7 +2053,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             };
           }
         } else {
-          const tr = buildTrackFromAsset(a, next.tracks.length > 0, true);
+          const tr = buildTrackFromAsset(a, next.tracks.length > 0, true, next.meta.ratio);
           if (tr) next.tracks.push(tr);
         }
       }
@@ -2234,45 +2242,77 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const appendAssetsToActiveProject = useCallback(
     (selected: AssetMeta[], closePickerViaBack = true) => {
       if (!selected.length) return;
-      updateProject((d) => {
-        for (const a of selected) {
-          if (a.type === 'audio') {
-            if (!d.audio.voice) {
-              d.audio.voice = {
-                asset: a.id,
-                vol: 1,
-                offset: 0,
-                fade: 0.08,
-                fadeIn: 0.08,
-                fadeOut: 0.12,
-                in: 0,
-                out: Number((a.duration || 10).toFixed(2)),
-                speed: 1,
-                muted: false,
-              };
-            } else {
-              d.audio.bgm = {
-                asset: a.id,
-                vol: 0.2,
-                duck: true,
-                loop: true,
-                offset: 0,
-                fadeIn: 0.25,
-                fadeOut: 0.8,
-                in: 0,
-                out: Number((a.duration || 30).toFixed(2)),
-                speed: 1,
-                muted: false,
-              };
-            }
+      let adaptedToRatio: AspectRatio | null = null;
+      let blurredFitCount = 0;
+      const curProj = projectRef.current;
+      const hasExistingVisuals = curProj.tracks.length > 0;
+      const firstVisual = selected.find(
+        (a) => (a.type === 'video' || a.type === 'image') && a.width > 0 && a.height > 0
+      );
+
+      let workingBase = curProj;
+      if (!hasExistingVisuals && firstVisual) {
+        const detected = detectClosestProjectRatio(firstVisual.width, firstVisual.height, curProj.meta.ratio);
+        if (detected !== curProj.meta.ratio) {
+          workingBase = adaptProjectToRatio(curProj, detected, assetMetaMapRef.current, {
+            fromRatio: curProj.meta.ratio,
+            smartFit: true,
+          });
+          adaptedToRatio = detected;
+        }
+      }
+
+      const targetRatio = workingBase.meta.ratio;
+      const nextDraft = structuredClone(workingBase);
+      for (const a of selected) {
+        if (a.type === 'audio') {
+          if (!nextDraft.audio.voice) {
+            nextDraft.audio.voice = {
+              asset: a.id,
+              vol: 1,
+              offset: 0,
+              fade: 0.08,
+              fadeIn: 0.08,
+              fadeOut: 0.12,
+              in: 0,
+              out: Number((a.duration || 10).toFixed(2)),
+              speed: 1,
+              muted: false,
+            };
           } else {
-            const tr = buildTrackFromAsset(a, d.tracks.length > 0, d.meta.fill !== false);
-            if (tr) d.tracks.push(tr);
+            nextDraft.audio.bgm = {
+              asset: a.id,
+              vol: 0.2,
+              duck: true,
+              loop: true,
+              offset: 0,
+              fadeIn: 0.25,
+              fadeOut: 0.8,
+              in: 0,
+              out: Number((a.duration || 30).toFixed(2)),
+              speed: 1,
+              muted: false,
+            };
+          }
+        } else {
+          const tr = buildTrackFromAsset(a, nextDraft.tracks.length > 0, nextDraft.meta.fill !== false, targetRatio);
+          if (tr) {
+            if (tr.fit === 'contain-blur') blurredFitCount++;
+            nextDraft.tracks.push(tr);
           }
         }
-      });
+      }
+
+      replaceProject(nextDraft, true);
       flushActiveProject(projectRef.current);
-      notify(`Added ${selected.length} item${selected.length > 1 ? 's' : ''} to timeline`);
+      const countLabel = `${selected.length} item${selected.length > 1 ? 's' : ''}`;
+      if (adaptedToRatio) {
+        notify(`Added ${countLabel} and adapted canvas to ${adaptedToRatio}`);
+      } else if (blurredFitCount > 0) {
+        notify(`Added ${countLabel} (auto-fitted to ${targetRatio})`);
+      } else {
+        notify(`Added ${countLabel} to timeline`);
+      }
       if (closePickerViaBack) {
         if (navSnapRef.current.screen === 'picker' && navIdxRef.current > 0) {
           window.history.back();
@@ -2281,7 +2321,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
     },
-    [commitNav, flushActiveProject, notify, updateProject]
+    [commitNav, flushActiveProject, notify, replaceProject]
   );
 
   const renameProjectById = useCallback(
@@ -2812,45 +2852,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const useAssetFromPool = useCallback(
     (a: AssetMeta) => {
-      updateProject((d) => {
-        if (a.type === 'audio') {
-          const dur = Number((a.duration || 10).toFixed(2));
-          if (!d.audio.voice) {
-            d.audio.voice = {
-              asset: a.id,
-              vol: 1,
-              offset: 0,
-              fade: 0.08,
-              fadeIn: 0.08,
-              fadeOut: 0.12,
-              in: 0,
-              out: dur,
-              speed: 1,
-              muted: false,
-            };
-          } else {
-            d.audio.bgm = {
-              asset: a.id,
-              vol: 0.2,
-              duck: true,
-              loop: true,
-              offset: 0,
-              fadeIn: 0.25,
-              fadeOut: 0.8,
-              in: 0,
-              out: dur,
-              speed: 1,
-              muted: false,
-            };
-          }
-        } else {
-          const tr = buildTrackFromAsset(a, d.tracks.length > 0, d.meta.fill !== false);
-          if (tr) d.tracks.push(tr);
-        }
-      });
-      notify(`Added ${a.name}`);
+      appendAssetsToActiveProject([a], false);
     },
-    [notify, updateProject]
+    [appendAssetsToActiveProject]
   );
 
   const purgeUnusedMedia = useCallback(async () => {
@@ -4004,8 +4008,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (deck: SlideDeck) => {
       if (!deck.slides.length) return;
       const ratioMap: Record<SlideDeck['format'], AspectRatio> = {
-        '4:5': '5:4',
-        '3:4': '5:4',
+        '4:5': '4:5',
+        '3:4': '4:5',
         '1:1': '1:1',
         '9:16': '9:16',
         '16:9': '16:9',
@@ -4018,8 +4022,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         duration: 3.5,
         fit: 'cover',
         look: 'none',
-        brightness: 1,
-        contrast: 1,
+        brightness: 0,
+        contrast: 0,
         anim: {
           ease: 'expoOut',
           from: { scale: 1, x: 0, y: 0, rot: 0, opacity: 1 },
@@ -4040,7 +4044,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       }));
       updateProject((draft) => {
-        draft.meta.ratio = ratioMap[deck.format] || '5:4';
+        draft.meta.ratio = ratioMap[deck.format] || '4:5';
         draft.meta.title = deck.title || draft.meta.title;
         draft.tracks = tracks;
       }, true);
