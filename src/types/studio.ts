@@ -1,3 +1,5 @@
+import type { SlideDeck } from '../engine/slideDeck';
+
 export type AspectRatio = '9:16' | '1:1' | '16:9' | '5:4';
 export type FitMode = 'cover' | 'contain' | 'contain-blur';
 export type LookMode = 'none' | 'cinema' | 'vivid' | 'warm' | 'royal' | 'noir';
@@ -96,6 +98,7 @@ export interface CardConfig {
   accent: string;
   textColor: string;
   layout: CardLayout;
+  font?: string;
 }
 
 export interface Track {
@@ -397,6 +400,16 @@ export interface AiChatEntry {
   appliedFromProposal?: boolean;
   retryPrompt?: string;
   retryRefs?: AiReference[];
+  slideDeck?: SlideDeck;
+  slideBrief?: boolean;
+  actions?: AiQuickAction[];
+  intent?: 'chat' | 'slides' | 'edit' | 'audit';
+}
+
+export interface AiQuickAction {
+  label: string;
+  kind: 'open_slides' | 'open_export' | 'open_captions' | 'open_audio' | 'apply_prompt';
+  prompt?: string;
 }
 
 export interface AiChatThread {
@@ -422,7 +435,19 @@ export interface ProjectSnapshot {
 
 export type AppScreen = 'projects' | 'picker' | 'editor';
 export type PickerMode = 'new' | 'append';
-export type EditorPanel = 'timeline' | 'text' | 'audio' | 'overlay' | 'ai' | 'export';
+export type EditorPanel = 'timeline' | 'text' | 'audio' | 'overlay' | 'ai' | 'slides' | 'export';
+
+export interface SavedTemplatePreview {
+  templateId: string;
+  headline: string;
+  badge: string;
+  bg1: string;
+  bg2: string;
+  accent: string;
+  textColor: string;
+  duration: number;
+  beats: Array<{ duration: number }>;
+}
 
 export interface SavedProjectRecord {
   id: string;
@@ -433,6 +458,8 @@ export interface SavedProjectRecord {
   clipCount: number;
   ratio: AspectRatio;
   thumbUrl?: string;
+  templateId?: string;
+  templatePreview?: SavedTemplatePreview;
   project: Project;
 }
 

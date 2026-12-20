@@ -992,12 +992,9 @@ export const TimelinePanel: React.FC = () => {
                               </button>
                             )}
 
-                            <button
-                              type="button"
-                              onClick={() => selectClipOnTimeline(tr.id, i)}
-                              onDoubleClick={() => openClipInspector(tr.id, 'basics')}
+                            <div
                               style={{ flex: Math.max(0.25, sp.dur) }}
-                              className={`relative h-full min-w-[58px] rounded-lg overflow-hidden text-left transition-colors ${
+                              className={`relative h-full min-w-[58px] rounded-lg overflow-hidden transition-colors ${
                                 isSelected
                                   ? 'ring-2 ring-amber-400'
                                   : isPlayingHere
@@ -1005,36 +1002,43 @@ export const TimelinePanel: React.FC = () => {
                                   : ''
                               }`}
                             >
-                              {tr.type === 'card' ? (
-                                <div
-                                  className="absolute inset-0 opacity-85"
-                                  style={{
-                                    backgroundColor: tr.card?.bg1 || '#070B19',
-                                  }}
-                                />
-                              ) : meta?.thumbUrl ? (
-                                <img
-                                  src={meta.thumbUrl}
-                                  alt={tr.label}
-                                  className="absolute inset-0 w-full h-full object-cover opacity-85"
-                                />
-                              ) : (
-                                <div className="absolute inset-0 bg-zinc-800 flex items-center justify-center">
-                                  {tr.type === 'video' ? (
-                                    <Film className="w-3.5 h-3.5 text-zinc-400" />
-                                  ) : (
-                                    <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
-                                  )}
+                              <button
+                                type="button"
+                                onClick={() => selectClipOnTimeline(tr.id, i)}
+                                onDoubleClick={() => openClipInspector(tr.id, 'basics')}
+                                className="absolute inset-0 w-full h-full text-left"
+                              >
+                                {tr.type === 'card' ? (
+                                  <div
+                                    className="absolute inset-0 opacity-85"
+                                    style={{
+                                      backgroundColor: tr.card?.bg1 || '#070B19',
+                                    }}
+                                  />
+                                ) : meta?.thumbUrl ? (
+                                  <img
+                                    src={meta.thumbUrl}
+                                    alt={tr.label}
+                                    className="absolute inset-0 w-full h-full object-cover opacity-85"
+                                  />
+                                ) : (
+                                  <div className="absolute inset-0 bg-zinc-800 flex items-center justify-center">
+                                    {tr.type === 'video' ? (
+                                      <Film className="w-3.5 h-3.5 text-zinc-400" />
+                                    ) : (
+                                      <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
+                                    )}
+                                  </div>
+                                )}
+                                <div className="relative z-10 h-full px-1.5 pr-5 py-0.5 bg-black/60 flex flex-col justify-between text-white">
+                                  <span className="text-[10px] font-semibold truncate leading-tight">
+                                    {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
+                                  </span>
+                                  <span className="font-mono-tabular text-[9px] text-white/85 leading-none">
+                                    {sp.dur.toFixed(1)}s
+                                  </span>
                                 </div>
-                              )}
-                              <div className="relative z-10 h-full px-1.5 py-0.5 bg-black/60 flex flex-col justify-between text-white">
-                                <span className="text-[10px] font-semibold truncate leading-tight">
-                                  {String(i + 1).padStart(2, '0')}. {tr.label || 'Clip'}
-                                </span>
-                                <span className="font-mono-tabular text-[9px] text-white/85 leading-none">
-                                  {sp.dur.toFixed(1)}s
-                                </span>
-                              </div>
+                              </button>
                               <span
                                 role="slider"
                                 aria-label={`Adjust end of clip ${i + 1}`}
@@ -1073,7 +1077,7 @@ export const TimelinePanel: React.FC = () => {
                                   className="mr-0.5 h-7 w-1 rounded-full bg-white/80 ring-1 ring-black/25 shadow-sm"
                                 />
                               </span>
-                            </button>
+                            </div>
                           </React.Fragment>
                         );
                       })}

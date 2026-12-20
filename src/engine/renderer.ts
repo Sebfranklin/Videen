@@ -371,10 +371,11 @@ function drawProceduralCard(
   ctx.textAlign = al;
   ctx.textBaseline = 'middle';
 
+  const cardFont = c.font?.trim() || '"DM Sans", sans-serif';
   let hs = Math.round((lay === 'bold' ? 66 : 54) * s * heightScale);
   let hl: string[] = [];
   for (let pass = 0; pass < 6; pass++) {
-    ctx.font = `800 ${hs}px "DM Sans", sans-serif`;
+    ctx.font = `800 ${hs}px ${cardFont}`;
     hl = rawHeadline ? wrapLines(ctx, rawHeadline, mx, 4) : [];
     const blockH = hl.length * hs * 1.14;
     if (blockH <= h * 0.52 || hs <= 28 * s) break;
@@ -389,7 +390,7 @@ function drawProceduralCard(
     const bY = (1 - bp) * 18 * s;
     ctx.save();
     ctx.globalAlpha *= bAlpha;
-    ctx.font = `700 ${Math.round(20 * s * heightScale)}px "DM Sans", sans-serif`;
+    ctx.font = `700 ${Math.round(20 * s * heightScale)}px ${cardFont}`;
     const bw = Math.min(mx, ctx.measureText(rawBadge).width + 28 * s);
     const bh = 34 * s * heightScale;
     const badgeTop = Math.max(18 * s, y0 - hs * 0.72 - bh - 12 * s + bY);
@@ -403,7 +404,7 @@ function drawProceduralCard(
     ctx.restore();
   }
 
-  ctx.font = `800 ${hs}px "DM Sans", sans-serif`;
+  ctx.font = `800 ${hs}px ${cardFont}`;
   hl.forEach((ln, i) => {
     const delay = 0.05 + i * 0.09;
     const lp = applyEase('expoOut', Math.max(0, Math.min(1, (evalT - delay) / 0.34)));
@@ -424,10 +425,10 @@ function drawProceduralCard(
     const syOff = (1 - sp) * 20 * s;
     const subSz = Math.round(25 * s * heightScale);
     ctx.save();
-    ctx.globalAlpha *= Math.min(1, sp * 1.4) * exitMul;
-    ctx.font = `500 ${subSz}px "DM Sans", sans-serif`;
-    ctx.fillStyle = 'rgba(226,232,240,.92)';
-    const sl = wrapLines(ctx, rawSub, mx, 2);
+    ctx.globalAlpha *= Math.min(1, sp * 1.4) * exitMul * 0.86;
+    ctx.font = `500 ${subSz}px ${cardFont}`;
+    ctx.fillStyle = c.textColor || '#E2E8F0';
+    const sl = wrapLines(ctx, rawSub, mx, 3);
     const sy = Math.min(h * 0.88, hl.length ? y0 + (hl.length - 0.5) * lh + 22 * s + syOff : cy + syOff);
     sl.forEach((ln, i) => ctx.fillText(ln, ax, sy + i * (subSz * 1.24), mx));
     ctx.restore();

@@ -30,6 +30,15 @@ import {
   Track,
 } from '../types/studio';
 import {
+  SlideDeck,
+  createStarterSlideDeck,
+  parseAiSlideDeckPayload,
+  sanitizeSlideDeck,
+  slideFontCss,
+} from '../engine/slideDeck';
+import { exportSlideAsPngBlob } from '../engine/slideExport';
+import { FLYER_CAROUSEL_SKILL_ID, UNVIBE_SKILL_ID } from '../engine/slideSkills';
+import {
   AI_MODEL_IDS,
   DEFAULT_AI_MODEL,
   DEFAULT_SKILLS,
@@ -45,16 +54,18 @@ import {
   buildSystemSkillPrompt,
   callServerAI,
   callServerAIMessages,
+  classifyAiIntent,
   type AiChatMessage,
   fetchProviderModels,
   formatTC,
   normBaseUrl,
+  parseConversationalAiReply,
   parsePastedSnippet,
   sanitizeProject,
   scanAssetSceneNote,
 } from '../engine/aiBridge';
 import { getAudioCtx, mixProjectAudioOffline, scheduleLiveAudio, stopLiveAudio } from '../engine/audio';
-import { templateById } from '../engine/templates';
+import { getTemplatePreview, templateById } from '../engine/templates';
 
 // Heavy media stack (Mediabunny + exporter) loads on first use, not at boot:
 // ~550kB raw off the initial bundle.
@@ -127,6 +138,7 @@ const LS = {
   T: 'royalcut_theme_v1',
   L: 'royalcut_loop_v1',
   SKILLS: 'royalcut_skills_v1',
+  SLIDE_DECK: 'videen_slide_deck_v1',
 };
 
 export type InspectorTab = 'basics' | 'audio' | 'color' | 'motion' | 'fx';
@@ -226,6 +238,13 @@ interface StudioContextValue {
   aiThinkingStep: string;
   aiBusy: boolean;
   skills: SkillDoc[];
+  slideDeck: SlideDeck;
+  setSlideDeck: React.Dispatch<React.SetStateAction<SlideDeck>>;
+  importSlidesToTimeline: (deck: SlideDeck) => Promise<void>;
+  loadSlidesAsEditableTracks: (deck: SlideDeck) => void;
+  updateChatSlideDeck: (entryId: string, next: SlideDeck) => void;
+  openSlideBriefInChat: () => void;
+  dismissChatEntry: (entryId: string) => void;
   aiRefs: AiReference[];
   layoutReport: ProjectLayoutReport;
   savedBlocks: SavedBlock[];
@@ -435,6 +454,8 @@ function summarizeProjectRecord(
     clipCount: proj.tracks.length,
     ratio: proj.meta.ratio || '9:16',
     thumbUrl: thumbUrl || undefined,
+    templateId: existing?.templateId,
+    templatePreview: existing?.templatePreview,
     project: proj,
   };
 }
@@ -719,11 +740,44 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpenState] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('basics');
-  const [aiSubTab, setAiSubTab] = useState<AiSubTab>('chat');
+  const [aiSubTab, setAiSubTab] = useState<AiSubTab>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('aiTab');
+      if (p === 'skills' || p === 'provider') return p;
+    } catch {}
+    return 'chat';
+  });
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [editingCustomFxId, setEditingCustomFxId] = useState<string | null>(null);
   const [activeModal, setActiveModalState] = useState<ModalKind>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (aiSubTab === 'chat') params.delete('aiTab');
+      else params.set('aiTab', aiSubTab);
+      const urlModals = new Set<string>([
+        'pool',
+        'pasteAi',
+        'json',
+        'palette',
+        'health',
+        'stats',
+        'snapshots',
+        'shortcuts',
+        'rename',
+        'iosInstall',
+      ]);
+      if (activeModal && urlModals.has(activeModal)) params.set('modal', activeModal);
+      else params.delete('modal');
+      const qs = params.toString();
+      const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+      if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    } catch {}
+  }, [activeModal, aiSubTab]);
 
   // History navigation state
   const [navIdx, setNavIdx] = useState(0);
@@ -772,6 +826,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               next = [copy, ...next];
             }
           }
+          const flyerSkill = DEFAULT_SKILLS.find((s) => s.id === FLYER_CAROUSEL_SKILL_ID);
+          const unvibeSkill = DEFAULT_SKILLS.find((s) => s.id === UNVIBE_SKILL_ID);
+          if (flyerSkill && !next.some((s) => s && s.id === FLYER_CAROUSEL_SKILL_ID)) {
+            next = [...next, structuredClone(flyerSkill)];
+          }
+          if (unvibeSkill && !next.some((s) => s && s.id === UNVIBE_SKILL_ID)) {
+            next = [...next, structuredClone(unvibeSkill)];
+          }
           return next;
         }
       }
@@ -780,6 +842,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const skillsRef = useRef(skills);
   skillsRef.current = skills;
+
+  const [slideDeck, setSlideDeck] = useState<SlideDeck>(() => {
+    try {
+      const raw = localStorage.getItem(LS.SLIDE_DECK);
+      if (raw) {
+        const parsed = sanitizeSlideDeck(JSON.parse(raw));
+        if (parsed) return parsed;
+      }
+    } catch {}
+    return createStarterSlideDeck('swiss-grid', '4:5');
+  });
+  const slideDeckRef = useRef(slideDeck);
+  slideDeckRef.current = slideDeck;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS.SLIDE_DECK, JSON.stringify(slideDeck));
+    } catch {}
+  }, [slideDeck]);
 
   const [aiRefs, setAiRefs] = useState<AiReference[]>([]);
   const aiRefsRef = useRef(aiRefs);
@@ -2040,6 +2121,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setRedoStack([]);
       playheadRef.current = 0;
       setPlayhead(0);
+      const tplPrev = getTemplatePreview(tpl);
+      const firstCard = tplPrev.track.type === 'card' ? tplPrev.track.card : undefined;
       const rec: SavedProjectRecord = {
         id,
         title: built.meta.title || tpl.name,
@@ -2048,6 +2131,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         duration: Number(computeTimeline(built).total.toFixed(2)),
         clipCount: built.tracks.length,
         ratio: built.meta.ratio,
+        templateId: tpl.id,
+        templatePreview: {
+          templateId: tpl.id,
+          headline: tplPrev.beats[0]?.text || firstCard?.headline || tpl.name,
+          badge: firstCard?.badge || '',
+          bg1: firstCard?.bg1 || '#070B19',
+          bg2: firstCard?.bg2 || '#143296',
+          accent: firstCard?.accent || '#38BDF8',
+          textColor: firstCard?.textColor || '#FFFFFF',
+          duration: tplPrev.duration,
+          beats: tplPrev.beats.map((b) => ({ duration: b.duration })),
+        },
         project: built,
       };
       const next = [rec, ...savedProjectsRef.current];
@@ -3196,6 +3291,59 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const applyAiJsonText = useCallback(
     (raw: string, existingEntryId?: string, opts?: { forceApply?: boolean }): boolean => {
       try {
+        const slidePayload = parseAiSlideDeckPayload(raw);
+        if (slidePayload) {
+          const entryId = existingEntryId || 'res_' + Date.now();
+          setSlideDeck(slidePayload.slideDeck);
+          persistChat((prev) => {
+            const base = prev.map((m) =>
+              m.kind === 'req' && m.state !== 'done' ? { ...m, state: 'done' as const } : m
+            );
+            const payload: AiChatEntry = {
+              id: entryId,
+              kind: 'ai',
+              intent: 'slides',
+              text: slidePayload.summary,
+              status: 'done',
+              slideDeck: slidePayload.slideDeck,
+              actions: [{ label: 'Open Social Slides', kind: 'open_slides' }],
+            };
+            if (existingEntryId && base.some((m) => m.id === existingEntryId)) {
+              return base.map((m) => (m.id === existingEntryId ? payload : m));
+            }
+            return [...base, payload];
+          });
+          notify('Slide storyboard ready in Social Slides');
+          return true;
+        }
+
+        // Fast conversational path: plain text or JSON with ops: [] never mutates the project,
+        // never moves the playhead, and never mounts a heavy video preview card.
+        const chatReply = parseConversationalAiReply(raw);
+        if (chatReply) {
+          const entryId = existingEntryId || 'ai_' + Date.now();
+          persistChat((prev) => {
+            const base = prev.map((m) =>
+              m.kind === 'req' && m.state !== 'done' ? { ...m, state: 'done' as const } : m
+            );
+            const payload: AiChatEntry = {
+              id: entryId,
+              kind: 'ai',
+              intent: 'chat',
+              text: chatReply.text,
+              status: 'done',
+              ...(chatReply.question ? { question: chatReply.question } : {}),
+              ...(chatReply.choices ? { choices: chatReply.choices } : {}),
+              ...(chatReply.actions ? { actions: chatReply.actions } : {}),
+            };
+            if (existingEntryId && base.some((m) => m.id === existingEntryId)) {
+              return base.map((m) => (m.id === existingEntryId ? payload : m));
+            }
+            return [...base, payload];
+          });
+          return true;
+        }
+
         const res = applyAiOps(
           raw,
           projectRef.current,
@@ -3204,6 +3352,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           animVaultRef.current,
           transVaultRef.current
         );
+
+        // Guard against any empty-ops JSON payload reaching the mutation/player path.
+        if (!res.hasMutations) {
+          const entryId = existingEntryId || 'ai_' + Date.now();
+          persistChat((prev) => {
+            const base = prev.map((m) =>
+              m.kind === 'req' && m.state !== 'done' ? { ...m, state: 'done' as const } : m
+            );
+            const payload: AiChatEntry = {
+              id: entryId,
+              kind: 'ai',
+              intent: 'chat',
+              text: res.summary,
+              status: 'done',
+              ...(res.proposalMeta.question ? { question: res.proposalMeta.question } : {}),
+              ...(res.proposalMeta.choices ? { choices: res.proposalMeta.choices } : {}),
+            };
+            if (existingEntryId && base.some((m) => m.id === existingEntryId)) {
+              return base.map((m) => (m.id === existingEntryId ? payload : m));
+            }
+            return [...base, payload];
+          });
+          return true;
+        }
 
         const shouldStage = !opts?.forceApply && (res.proposalMeta.mode === 'proposal' || reviewBeforeApplyRef.current);
         const entryId = existingEntryId || 'res_' + Date.now();
@@ -3583,6 +3755,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const reqId = 'me_' + Date.now();
       const workId = replaceId || 'res_' + (Date.now() + 1);
       const pinned = opts?.refs !== undefined ? opts.refs : aiRefsRef.current;
+      const intent = classifyAiIntent(clean, pinned.length > 0);
+      const isEditIntent = intent === 'edit';
       let tid = activeThreadIdRef.current;
       if (!tid) {
         tid = 'thread_' + Date.now().toString(36);
@@ -3597,25 +3771,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         persistChat((prev) =>
           prev.map((m) =>
             m.id === replaceId
-              ? { id: workId, threadId: tid, kind: 'res', text: '', status: 'working', renderPct: 0 }
+              ? isEditIntent
+                ? { id: workId, threadId: tid, kind: 'res', intent, text: '', status: 'working', renderPct: 0 }
+                : { id: workId, threadId: tid, kind: 'ai', intent, text: '', status: 'working' }
               : m
           )
         );
       } else {
-        // Git-like checkpoint: remember the project exactly as it was before
-        // this message, so "Restore to here" can rewind every later AI edit.
-        try {
-          const cpJson = JSON.stringify(projectRef.current);
-          if (cpJson.length < 2_000_000) {
-            idbSaveCheckpoint({
-              entryId: reqId,
-              threadId: tid,
-              projectId: activeProjectIdRef.current,
-              at: Date.now(),
-              json: cpJson,
-            });
-          }
-        } catch {}
+        // Only snapshot a heavy project checkpoint when the request is actually an edit.
+        if (isEditIntent) {
+          try {
+            const cpJson = JSON.stringify(projectRef.current);
+            if (cpJson.length < 2_000_000) {
+              idbSaveCheckpoint({
+                entryId: reqId,
+                threadId: tid,
+                projectId: activeProjectIdRef.current,
+                at: Date.now(),
+                json: cpJson,
+              });
+            }
+          } catch {}
+        }
         persistChat((prev) => [
           ...prev,
           {
@@ -3623,73 +3800,99 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             threadId: tid,
             kind: 'me',
             text: clean,
-            hasCheckpoint: true,
+            hasCheckpoint: isEditIntent,
             refs: pinned.length ? pinned : undefined,
           },
-          { id: workId, threadId: tid, kind: 'res', text: '', status: 'working', renderPct: 0 },
+          isEditIntent
+            ? { id: workId, threadId: tid, kind: 'res', intent, text: '', status: 'working', renderPct: 0 }
+            : { id: workId, threadId: tid, kind: 'ai', intent, text: '', status: 'working' },
         ]);
         if (opts?.refs === undefined && pinned.length) setAiRefs([]);
       }
 
       setAiBusy(true);
       setAiStreamingText('');
-      setAiThinkingStep('Reading your video…');
+      setAiThinkingStep(
+        intent === 'chat'
+          ? 'Replying…'
+          : intent === 'slides'
+            ? 'Drafting storyboard…'
+            : intent === 'audit'
+              ? 'Reviewing design…'
+              : 'Reading your video…'
+      );
       const ctrl = new AbortController();
       aiAbortRef.current = ctrl;
       try {
-        const brief = buildCompactBrief(projectRef.current, assetMetaMapRef.current, {
-          includeSkill: false,
-          pinnedRefs: pinned,
-          availableCustomFx: Object.keys(fxVaultRef.current),
-          availableCustomAnims: Object.keys(animVaultRef.current),
-          availableCustomTransitions: Object.keys(transVaultRef.current),
-        });
-        const sysPrompt = buildSystemSkillPrompt(skillsRef.current);
+        const sysPrompt = buildSystemSkillPrompt(skillsRef.current, clean, intent);
+        const curProj = projectRef.current;
+        const curDeck = slideDeckRef.current;
+        const contextBlock =
+          intent === 'chat'
+            ? `Active project summary: ratio ${curProj.meta.ratio}, ${curProj.tracks.length} clip(s), ${curProj.captions.items.length} caption(s), slide deck "${curDeck.title}" (${curDeck.format}, ${curDeck.slides.length} slides, ${curDeck.status}).`
+            : intent === 'slides'
+              ? `Current slide deck: ${JSON.stringify({
+                  title: curDeck.title,
+                  format: curDeck.format,
+                  lookName: curDeck.lookName,
+                  fontFamily: curDeck.fontFamily,
+                  status: curDeck.status,
+                  slides: curDeck.slides.map((s) => ({ name: s.name, layout: s.layout, headline: s.headline, bg1: s.bg1, ink: s.ink, accent: s.accent })),
+                })}`
+              : intent === 'audit'
+                ? `Design context: video ratio ${curProj.meta.ratio}, ${curProj.tracks.length} clip(s), slide deck "${curDeck.title}" (${curDeck.format}, ${curDeck.lookName}, slides=${curDeck.slides.length}).`
+                : buildCompactBrief(curProj, assetMetaMapRef.current, {
+                    includeSkill: false,
+                    pinnedRefs: pinned,
+                    availableCustomFx: Object.keys(fxVaultRef.current),
+                    availableCustomAnims: Object.keys(animVaultRef.current),
+                    availableCustomTransitions: Object.keys(transVaultRef.current),
+                  });
+
         const refNote = pinned.length
           ? `\n\n## Target References\nOnly/primarily apply this request to: ${pinned
               .map((r) => `${r.label}${r.trackId ? ` (track ${r.trackId})` : ''}${r.detail ? ` [${r.detail}]` : ''}`)
               .join(', ')}`
           : '';
-        const modeHint = reviewBeforeApplyRef.current
-          ? '\n\n## Review Mode Active\nReturn `"mode": "proposal"` with `"tweakables"` so the user can review and adjust the live sample before applying.'
-          : '';
+        const modeHint =
+          isEditIntent && reviewBeforeApplyRef.current
+            ? '\n\n## Review Mode Active\nReturn `"mode": "proposal"` with `"tweakables"` so the user can review and adjust the live sample before applying.'
+            : '';
 
         const historySource = replaceId
           ? chatLogRef.current.filter((m) => m.id !== replaceId)
           : chatLogRef.current;
         const historyMsgs: AiChatMessage[] = historySource
-          .filter((m) => m.kind === 'me' || (m.kind === 'ai' && !m.err) || (m.kind === 'res' && m.status === 'done'))
-          .slice(-12)
+          .filter((m) => m.kind === 'me' || (m.kind === 'ai' && !m.err && m.status !== 'working') || (m.kind === 'res' && m.status === 'done'))
+          .slice(isEditIntent ? -12 : -8)
           .map((m) => {
-            // Applied-result summaries first (they carry the ops outcome);
-            // fall back to the raw text, capped, for plain replies.
             const summary = m.kind === 'res' ? m.text : '';
             const body =
               summary && summary.length >= 8 ? summary : m.scratchpad?.plan || m.text;
             const tags = m.tags?.length ? ` [${m.tags.join(', ')}]` : '';
             return {
               role: m.kind === 'me' ? ('user' as const) : ('assistant' as const),
-              content: `${body.slice(0, 1200)}${tags}`,
+              content: `${body.slice(0, isEditIntent ? 1200 : 700)}${tags}`,
             };
           });
 
         const messages: AiChatMessage[] = [
           { role: 'system', content: sysPrompt },
-          { role: 'user', content: brief },
+          { role: 'user', content: contextBlock },
           ...historyMsgs,
           { role: 'user', content: `${refNote}${modeHint}\n\n## Request\n${clean}`.trim() },
         ];
 
-        setAiThinkingStep('Planning your edit…');
+        if (isEditIntent) setAiThinkingStep('Planning your edit…');
         const raw = await callServerAIMessages(messages, imageDataUrl, byokRef.current, {
           signal: ctrl.signal,
           stream: true,
           onDelta: (acc) => {
             setAiStreamingText(acc);
-            setAiThinkingStep('Writing the edit…');
+            if (isEditIntent) setAiThinkingStep('Writing the edit…');
           },
         });
-        setAiThinkingStep('Applying to your video…');
+        if (isEditIntent) setAiThinkingStep('Applying to your video…');
         setAiStreamingText('');
         applyAiJsonText(raw, workId);
         setAiThinkingStep('');
@@ -3769,6 +3972,126 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await sendAiPrompt(ask, imageDataUrl);
     },
     [aiBusy, handleUploadedFiles, sendAiPrompt]
+  );
+
+  const importSlidesToTimeline = useCallback(
+    async (deck: SlideDeck) => {
+      if (!deck.slides.length) return;
+      try {
+        const files: File[] = [];
+        for (let i = 0; i < deck.slides.length; i++) {
+          const slide = deck.slides[i];
+          const blob = await exportSlideAsPngBlob(slide, deck, 1);
+          const name = `${String(i + 1).padStart(2, '0')}-${slide.name || 'slide'}.png`;
+          files.push(new File([blob], name, { type: 'image/png' }));
+        }
+        const imported = await importFilesToLibrary(files);
+        if (!imported.length) {
+          notify('Could not import slides onto timeline', true);
+          return;
+        }
+        appendAssetsToActiveProject(imported, false);
+        openEditorPanel('timeline');
+        notify(`Added ${imported.length} slide${imported.length === 1 ? '' : 's'} to timeline`);
+      } catch (e: unknown) {
+        notify((e as Error)?.message || 'Failed to add slides to timeline', true);
+      }
+    },
+    [appendAssetsToActiveProject, importFilesToLibrary, notify, openEditorPanel]
+  );
+
+  const loadSlidesAsEditableTracks = useCallback(
+    (deck: SlideDeck) => {
+      if (!deck.slides.length) return;
+      const ratioMap: Record<SlideDeck['format'], AspectRatio> = {
+        '4:5': '5:4',
+        '3:4': '5:4',
+        '1:1': '1:1',
+        '9:16': '9:16',
+        '16:9': '16:9',
+      };
+      const fontCss = slideFontCss(deck.fontFamily);
+      const tracks: Track[] = deck.slides.map((s, idx) => ({
+        id: 'sltr_' + Date.now().toString(36) + '_' + idx,
+        type: 'card',
+        label: s.name || `Slide ${idx + 1}`,
+        duration: 3.5,
+        fit: 'cover',
+        look: 'none',
+        brightness: 1,
+        contrast: 1,
+        anim: {
+          ease: 'expoOut',
+          from: { scale: 1, x: 0, y: 0, rot: 0, opacity: 1 },
+          to: { scale: 1.02, x: 0, y: 0, rot: 0, opacity: 1 },
+        },
+        transition: { type: idx === 0 ? 'cut' : 'slideLeft', sec: idx === 0 ? 0 : 0.28 },
+        fx: [],
+        card: {
+          headline: s.headline,
+          subtext: s.body,
+          badge: s.cta || s.handle || '',
+          bg1: s.bg1,
+          bg2: s.bgKind === 'gradient' ? s.bg2 : s.bg1,
+          accent: s.accent,
+          textColor: s.ink,
+          layout: s.layout === 'editorial' || s.layout === 'split' ? 'editorial' : s.layout === 'poster' ? 'bold' : 'center',
+          font: fontCss,
+        },
+      }));
+      updateProject((draft) => {
+        draft.meta.ratio = ratioMap[deck.format] || '5:4';
+        draft.meta.title = deck.title || draft.meta.title;
+        draft.tracks = tracks;
+      }, true);
+      setSlideDeck(deck);
+      seek(0);
+      openClipInspector(tracks[0].id, 'basics');
+      notify(`Loaded ${tracks.length} editable slide${tracks.length === 1 ? '' : 's'} onto timeline`);
+    },
+    [notify, openClipInspector, seek, updateProject]
+  );
+
+  const updateChatSlideDeck = useCallback(
+    (entryId: string, next: SlideDeck) => {
+      setSlideDeck(next);
+      persistChat((prev) =>
+        prev.map((m) => (m.id === entryId ? { ...m, slideDeck: next } : m))
+      );
+    },
+    [persistChat]
+  );
+
+  const openSlideBriefInChat = useCallback(() => {
+    let tid = activeThreadIdRef.current;
+    if (!tid) {
+      tid = 'thread_' + Date.now().toString(36);
+      activeThreadIdRef.current = tid;
+      setActiveThreadId(tid);
+      try {
+        localStorage.setItem(LS.ACTIVE_THREAD, tid);
+      } catch {}
+    }
+    const id = 'brief_' + Date.now();
+    persistChat((prev) => [
+      ...prev.filter((m) => !m.slideBrief),
+      {
+        id,
+        threadId: tid,
+        kind: 'ai',
+        intent: 'slides',
+        text: '',
+        status: 'done',
+        slideBrief: true,
+      },
+    ]);
+  }, [persistChat]);
+
+  const dismissChatEntry = useCallback(
+    (entryId: string) => {
+      persistChat((prev) => prev.filter((m) => m.id !== entryId));
+    },
+    [persistChat]
   );
 
   const clearChat = useCallback(() => {
@@ -4084,182 +4407,348 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeModal, focusMode, goBack, goForward, redo, screen, seek, setActiveModal, setFocusMode, splitAtPlayhead, togglePlay, undo]);
 
-  const value: StudioContextValue = {
-    project,
-    savedProjects,
-    activeProjectId,
-    screen,
-    pickerMode,
-    editorPanel,
-    chatFullScreen,
-    canGoBack: navIdx > 0 || screen !== 'projects',
-    canGoForward: navIdx < navMax,
+  const value: StudioContextValue = useMemo(
+    () => ({
+      project,
+      savedProjects,
+      activeProjectId,
+      screen,
+      pickerMode,
+      editorPanel,
+      chatFullScreen,
+      canGoBack: navIdx > 0 || screen !== 'projects',
+      canGoForward: navIdx < navMax,
 
-    fxVault,
-    animVault,
-    transVault,
-    reviewBeforeApply,
-    assets,
-    assetMetaMap: assetMetaMapRef.current,
-    audioBufferCache: audioBufferCacheRef.current,
-    spans,
-    totalDuration,
-    playhead,
-    playing,
-    playingTrackIndex,
-    loop,
-    focusMode,
-    showSafeZone,
-    dragYMode,
-    theme,
-    selectedTrackId,
-    selectedTransitionId,
-    inspectorOpen,
-    inspectorTab,
-    aiSubTab,
-    selectedOverlayId,
-    editingCustomFxId,
-    activeModal,
-    undoCount: undoStack.length,
-    redoCount: redoStack.length,
-    toast,
-    byok,
-    availableModels,
-    modelsLoading,
-    modelsError,
-    chatLog,
-    chatThreads,
-    activeThreadId,
-    aiStreamingText,
-    aiThinkingStep,
-    aiBusy,
-    skills,
-    aiRefs,
-    layoutReport,
-    savedBlocks,
-    snapshots,
-    exporting,
-    exportProgress,
-    exportResult,
-    exportOptions,
-    canvasRef,
-    guideMode,
-    guideTip,
+      fxVault,
+      animVault,
+      transVault,
+      reviewBeforeApply,
+      assets,
+      assetMetaMap: assetMetaMapRef.current,
+      audioBufferCache: audioBufferCacheRef.current,
+      spans,
+      totalDuration,
+      playhead,
+      playing,
+      playingTrackIndex,
+      loop,
+      focusMode,
+      showSafeZone,
+      dragYMode,
+      theme,
+      selectedTrackId,
+      selectedTransitionId,
+      inspectorOpen,
+      inspectorTab,
+      aiSubTab,
+      selectedOverlayId,
+      editingCustomFxId,
+      activeModal,
+      undoCount: undoStack.length,
+      redoCount: redoStack.length,
+      toast,
+      byok,
+      availableModels,
+      modelsLoading,
+      modelsError,
+      chatLog,
+      chatThreads,
+      activeThreadId,
+      aiStreamingText,
+      aiThinkingStep,
+      aiBusy,
+      skills,
+      aiRefs,
+      layoutReport,
+      savedBlocks,
+      snapshots,
+      exporting,
+      exportProgress,
+      exportResult,
+      exportOptions,
+      canvasRef,
+      guideMode,
+      guideTip,
 
-    notify,
-    goBack,
-    goForward,
-    openProjectsHub,
-    openPicker,
-    openProjectById,
-    openEditorPanel,
-    setChatFullScreen,
-    setActiveModal,
-    setTheme,
-    toggleTheme,
-    setLoop,
-    setFocusMode,
-    setShowSafeZone,
-    setDragYMode,
-    setGuideMode,
-    setGuideTip,
-    setSelectedTrackId,
-    setSelectedTransitionId,
-    setInspectorOpen,
-    setInspectorTab,
-    setAiSubTab,
-    openClipInspector,
-    setSelectedOverlayId,
-    setEditingCustomFxId,
-    setExportOptions,
+      notify,
+      goBack,
+      goForward,
+      openProjectsHub,
+      openPicker,
+      openProjectById,
+      openEditorPanel,
+      setChatFullScreen,
+      setActiveModal,
+      setTheme,
+      toggleTheme,
+      setLoop,
+      setFocusMode,
+      setShowSafeZone,
+      setDragYMode,
+      setGuideMode,
+      setGuideTip,
+      setSelectedTrackId,
+      setSelectedTransitionId,
+      setInspectorOpen,
+      setInspectorTab,
+      setAiSubTab,
+      openClipInspector,
+      setSelectedOverlayId,
+      setEditingCustomFxId,
+      setExportOptions,
 
-    createProjectFromAssets,
-    createBlankProjectAndEdit,
-    createFromTemplate,
-    appendAssetsToActiveProject,
-    renameProjectById,
-    duplicateProjectById,
-    deleteProjectById,
+      createProjectFromAssets,
+      createBlankProjectAndEdit,
+      createFromTemplate,
+      appendAssetsToActiveProject,
+      renameProjectById,
+      duplicateProjectById,
+      deleteProjectById,
 
-    updateProject,
-    replaceProject,
-    adaptActiveRatio,
-    saveUndoCheckpoint,
-    undo,
-    redo,
-    seek,
-    togglePlay,
-    previewScene,
-    renderFrameNow,
-    renderCanvasAt,
+      updateProject,
+      replaceProject,
+      adaptActiveRatio,
+      saveUndoCheckpoint,
+      undo,
+      redo,
+      seek,
+      togglePlay,
+      previewScene,
+      renderFrameNow,
+      renderCanvasAt,
 
-    importFilesToLibrary,
-    handleUploadedFiles,
-    importProjectZip,
-    pickAudioSlot,
-    attachAudioAsset,
-    saveAudioBlobToSlot,
-    addBlankCard,
-    splitAtPlayhead,
-    duplicateTrack,
-    deleteTrack,
-    moveTrack,
-    useAssetFromPool,
-    purgeUnusedMedia,
+      importFilesToLibrary,
+      handleUploadedFiles,
+      importProjectZip,
+      pickAudioSlot,
+      attachAudioAsset,
+      saveAudioBlobToSlot,
+      addBlankCard,
+      splitAtPlayhead,
+      duplicateTrack,
+      deleteTrack,
+      moveTrack,
+      useAssetFromPool,
+      purgeUnusedMedia,
 
-    scanAllMedia,
-    autoPlaceCaptionsY,
-    runVisionDescribe,
-    cutLongPauses,
-    normalizeLoudness,
+      scanAllMedia,
+      autoPlaceCaptionsY,
+      runVisionDescribe,
+      cutLongPauses,
+      normalizeLoudness,
 
-    toggleAiRef,
-    removeAiRef,
-    clearAiRefs,
-    applyPastedSnippetToTrack,
+      toggleAiRef,
+      removeAiRef,
+      clearAiRefs,
+      applyPastedSnippetToTrack,
 
-    addSkill,
-    updateSkill,
-    toggleSkill,
-    deleteSkill,
-    resetDefaultSkills,
+      addSkill,
+      updateSkill,
+      toggleSkill,
+      deleteSkill,
+      resetDefaultSkills,
+      slideDeck,
+      setSlideDeck,
+      importSlidesToTimeline,
+      loadSlidesAsEditableTracks,
+      updateChatSlideDeck,
+      openSlideBriefInChat,
+      dismissChatEntry,
 
-    setByok,
-    setReviewBeforeApply,
-    fetchModels,
-    sendAiPrompt,
-    attachFilesToChat,
-    applyAiJsonText,
-    tweakProposalParam,
-    commitAiProposal,
-    dismissAiProposal,
-    renderEntryVideo,
-    jumpToClipEdit,
-    clearChat,
-    newChat,
-    selectThread,
-    deleteThread,
-    stopAiRequest,
-    restoreToEntry,
-    saveCustomFx,
-    deleteCustomFx,
-    saveCustomAnim,
-    deleteCustomAnim,
-    saveCustomTrans,
-    deleteCustomTrans,
-    resetDisabledCustomFx,
-    saveReusableBlock,
-    deleteReusableBlock,
-    restoreSnapshot,
-    saveSnapshotNow,
+      setByok,
+      setReviewBeforeApply,
+      fetchModels,
+      sendAiPrompt,
+      attachFilesToChat,
+      applyAiJsonText,
+      tweakProposalParam,
+      commitAiProposal,
+      dismissAiProposal,
+      renderEntryVideo,
+      jumpToClipEdit,
+      clearChat,
+      newChat,
+      selectThread,
+      deleteThread,
+      stopAiRequest,
+      restoreToEntry,
+      saveCustomFx,
+      deleteCustomFx,
+      saveCustomAnim,
+      deleteCustomAnim,
+      saveCustomTrans,
+      deleteCustomTrans,
+      resetDisabledCustomFx,
+      saveReusableBlock,
+      deleteReusableBlock,
+      restoreSnapshot,
+      saveSnapshotNow,
 
-    startExport,
-    cancelExport,
-    exportPng,
-    exportWav,
-    copyBriefText,
-    copyRawText,
-  };
+      startExport,
+      cancelExport,
+      exportPng,
+      exportWav,
+      copyBriefText,
+      copyRawText,
+    }),
+    [
+      activeModal,
+      activeProjectId,
+      activeThreadId,
+      adaptActiveRatio,
+      addBlankCard,
+      addSkill,
+      aiBusy,
+      aiRefs,
+      aiStreamingText,
+      aiSubTab,
+      aiThinkingStep,
+      animVault,
+      appendAssetsToActiveProject,
+      applyAiJsonText,
+      applyPastedSnippetToTrack,
+      assets,
+      attachAudioAsset,
+      attachFilesToChat,
+      autoPlaceCaptionsY,
+      availableModels,
+      byok,
+      cancelExport,
+      chatFullScreen,
+      chatLog,
+      chatThreads,
+      clearAiRefs,
+      clearChat,
+      commitAiProposal,
+      copyBriefText,
+      copyRawText,
+      createBlankProjectAndEdit,
+      createFromTemplate,
+      createProjectFromAssets,
+      cutLongPauses,
+      deleteCustomAnim,
+      deleteCustomFx,
+      deleteCustomTrans,
+      deleteProjectById,
+      deleteReusableBlock,
+      deleteSkill,
+      deleteThread,
+      deleteTrack,
+      dismissAiProposal,
+      dragYMode,
+      duplicateProjectById,
+      duplicateTrack,
+      editingCustomFxId,
+      editorPanel,
+      exportOptions,
+      exportPng,
+      exportProgress,
+      exportResult,
+      exportWav,
+      exporting,
+      fetchModels,
+      focusMode,
+      fxVault,
+      goBack,
+      goForward,
+      guideMode,
+      guideTip,
+      handleUploadedFiles,
+      importFilesToLibrary,
+      importProjectZip,
+      inspectorOpen,
+      inspectorTab,
+      jumpToClipEdit,
+      layoutReport,
+      loop,
+      modelsError,
+      modelsLoading,
+      moveTrack,
+      navIdx,
+      navMax,
+      newChat,
+      normalizeLoudness,
+      notify,
+      openClipInspector,
+      openEditorPanel,
+      openPicker,
+      openProjectById,
+      openProjectsHub,
+      pickAudioSlot,
+      pickerMode,
+      playhead,
+      playing,
+      playingTrackIndex,
+      previewScene,
+      project,
+      purgeUnusedMedia,
+      redo,
+      redoStack.length,
+      removeAiRef,
+      renameProjectById,
+      renderCanvasAt,
+      renderEntryVideo,
+      renderFrameNow,
+      replaceProject,
+      resetDefaultSkills,
+      resetDisabledCustomFx,
+      restoreSnapshot,
+      restoreToEntry,
+      reviewBeforeApply,
+      runVisionDescribe,
+      saveAudioBlobToSlot,
+      saveCustomAnim,
+      saveCustomFx,
+      saveCustomTrans,
+      saveReusableBlock,
+      saveSnapshotNow,
+      saveUndoCheckpoint,
+      savedBlocks,
+      savedProjects,
+      scanAllMedia,
+      screen,
+      seek,
+      selectThread,
+      selectedOverlayId,
+      selectedTrackId,
+      selectedTransitionId,
+      sendAiPrompt,
+      setActiveModal,
+      setByok,
+      setChatFullScreen,
+      setFocusMode,
+      setLoop,
+      setReviewBeforeApply,
+      setTheme,
+      showSafeZone,
+      skills,
+      slideDeck,
+      setSlideDeck,
+      importSlidesToTimeline,
+      loadSlidesAsEditableTracks,
+      updateChatSlideDeck,
+      openSlideBriefInChat,
+      dismissChatEntry,
+      snapshots,
+      spans,
+      splitAtPlayhead,
+      startExport,
+      theme,
+      toast,
+      toggleAiRef,
+      togglePlay,
+      toggleSkill,
+      toggleTheme,
+      totalDuration,
+      transVault,
+      tweakProposalParam,
+      undo,
+      undoStack.length,
+      updateProject,
+      updateSkill,
+      useAssetFromPool,
+    ]
+  );
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
 };

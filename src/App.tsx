@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   Film,
+  LayoutGrid,
   Layers,
   Move,
   Music,
@@ -31,6 +32,7 @@ const ClipInspector = lazy(() => import('./components/ClipInspector').then((m) =
 const ExportPanel = lazy(() => import('./components/ExportPanel').then((m) => ({ default: m.ExportPanel })));
 const MediaSelectView = lazy(() => import('./components/MediaSelectView').then((m) => ({ default: m.MediaSelectView })));
 const Modals = lazy(() => import('./components/Modals').then((m) => ({ default: m.Modals })));
+const SlidesPanel = lazy(() => import('./components/SlidesPanel').then((m) => ({ default: m.SlidesPanel })));
 
 const SPLIT_LS_KEY = 'videen_split_v1';
 const LEGACY_SPLIT_LS_KEY = 'royalcut_split_v1';
@@ -281,6 +283,13 @@ const EditorShell: React.FC = () => {
       onClick: () => scanAllMedia(false),
     },
     {
+      id: 'slides',
+      label: 'Slides',
+      Icon: LayoutGrid,
+      active: editorPanel === 'slides',
+      onClick: () => openEditorPanel('slides'),
+    },
+    {
       id: 'export',
       label: 'Export',
       Icon: Download,
@@ -294,6 +303,7 @@ const EditorShell: React.FC = () => {
     audio: 'Voice & Music',
     overlay: 'Overlays & Stickers',
     ai: 'AI Studio',
+    slides: 'Social Slides',
     export: 'Save & Export Video',
   };
 
@@ -392,6 +402,7 @@ const EditorShell: React.FC = () => {
                 {editorPanel === 'audio' && <CaptionsAudioPanel initialSection="audio" />}
                 {editorPanel === 'overlay' && <CaptionsAudioPanel initialSection="overlays" />}
                 {editorPanel === 'ai' && <AiStudioPanel />}
+                {editorPanel === 'slides' && <SlidesPanel />}
                 {editorPanel === 'export' && <ExportPanel />}
               </div>
             )}
@@ -403,10 +414,20 @@ const EditorShell: React.FC = () => {
               aria-label="Scrollable Editing Tools"
               className="border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-950 px-1.5 py-1 pb-safe shrink-0 z-20"
             >
-              <div className="relative">
+              <div className="flex items-center gap-0.5">
+                {dockEdges.left && (
+                  <button
+                    type="button"
+                    onClick={() => scrollDock(-1)}
+                    aria-label="Show previous tools"
+                    className="shrink-0 h-9 w-7 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                )}
                 <div
                   ref={dockScrollRef}
-                  className="flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
+                  className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
                 >
                   {dockTools.map(({ id, label, Icon, accent, active, onClick }) => (
                     <button
@@ -426,22 +447,12 @@ const EditorShell: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                {dockEdges.left && (
-                  <button
-                    type="button"
-                    onClick={() => scrollDock(-1)}
-                    aria-label="Show previous tools"
-                    className="absolute left-0.5 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full flex items-center justify-center bg-zinc-900/90 dark:bg-zinc-100/90 text-white dark:text-zinc-900 shadow-md hover:bg-zinc-900 dark:hover:bg-zinc-100"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                )}
                 {dockEdges.right && (
                   <button
                     type="button"
                     onClick={() => scrollDock(1)}
                     aria-label="Show more tools"
-                    className="absolute right-0.5 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full flex items-center justify-center bg-zinc-900/90 dark:bg-zinc-100/90 text-white dark:text-zinc-900 shadow-md hover:bg-zinc-900 dark:hover:bg-zinc-100"
+                    className="shrink-0 h-9 w-7 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>

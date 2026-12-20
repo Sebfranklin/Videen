@@ -98,19 +98,43 @@ export function zipStore(entries: ZipEntry[]): Uint8Array {
   return out;
 }
 
+const MAX_ZIP_ENTRIES = 512;
+const RESERVED_ASSET_IDS = new Set(['__proto__', 'constructor', 'prototype', '.', '..']);
+
+export function isValidBundleAssetId(id: string): boolean {
+  if (!id || typeof id !== 'string') return false;
+  if (RESERVED_ASSET_IDS.has(id)) return false;
+  if (id.includes('..') || id.includes('/') || id.includes('\\') || id.includes('\0')) return false;
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
+}
+
 export function unzipStore(data: Uint8Array): ZipEntry[] {
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const entries: ZipEntry[] = [];
+  const seenNames = new Set<string>();
   let p = 0;
   while (p + 30 <= data.length && dv.getUint32(p, true) === 0x04034b50) {
+    if (entries.length >= MAX_ZIP_ENTRIES) {
+      throw new Error(`ZIP bundle exceeds maximum entry count (${MAX_ZIP_ENTRIES})`);
+    }
     const method = dv.getUint16(p + 8, true);
     const crc = dv.getUint32(p + 14, true);
     const size = dv.getUint32(p + 18, true);
     const nameLen = dv.getUint16(p + 26, true);
     const extraLen = dv.getUint16(p + 28, true);
     const nameStart = p + 30;
+    if (nameStart + nameLen > data.length) {
+      throw new Error('Truncated ZIP entry header');
+    }
     const name = dec.decode(data.subarray(nameStart, nameStart + nameLen));
+    if (seenNames.has(name)) {
+      throw new Error(`Duplicate ZIP entry (${name})`);
+    }
+    seenNames.add(name);
     const bodyStart = nameStart + nameLen + extraLen;
+    if (bodyStart > data.length || size > data.length - bodyStart) {
+      throw new Error(`Truncated ZIP entry body (${name})`);
+    }
     const body = data.slice(bodyStart, bodyStart + size);
     if (method !== 0) throw new Error(`Unsupported ZIP entry compression (${name})`);
     if (crc32(body) !== crc) throw new Error(`ZIP entry failed checksum (${name})`);
@@ -125,6 +149,9 @@ export interface ProjectBundle {
   assets: Array<{ id: string; meta: Record<string, unknown>; blob: Blob }>;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
 export async function buildProjectZip(
   project: unknown,
   assets: Array<{ id: string; meta: Record<string, unknown>; blob: Blob }>
@@ -132,7 +159,15 @@ export async function buildProjectZip(
   const entries: ZipEntry[] = [
     { name: 'project.json', data: enc.encode(JSON.stringify(project, null, 2)) },
   ];
+  const seenIds = new Set<string>();
   for (const a of assets) {
+    if (!isValidBundleAssetId(a.id)) {
+      throw new Error(`Invalid asset ID for project bundle (${String(a.id)})`);
+    }
+    if (seenIds.has(a.id)) {
+      throw new Error(`Duplicate asset ID for project bundle (${a.id})`);
+    }
+    seenIds.add(a.id);
     entries.push({
       name: `assets/${a.id}`,
       data: new Uint8Array(await a.blob.arrayBuffer()),
@@ -150,15 +185,27 @@ export async function parseProjectZip(data: Uint8Array): Promise<ProjectBundle> 
   const projectEntry = entries.find((e) => e.name === 'project.json');
   if (!projectEntry) throw new Error('Not a Videen project bundle (missing project.json)');
   const project = JSON.parse(dec.decode(projectEntry.data));
+  if (!isPlainObject(project)) {
+    throw new Error('Invalid Videen project bundle (project.json must be an object)');
+  }
   const byId = new Map<string, { meta?: Record<string, unknown>; blob?: Uint8Array; mime?: string }>();
   for (const e of entries) {
     if (!e.name.startsWith('assets/')) continue;
     const rest = e.name.slice('assets/'.length);
     if (rest.endsWith('.meta.json')) {
       const id = rest.slice(0, -'.meta.json'.length);
-      const meta = JSON.parse(dec.decode(e.data)) as Record<string, unknown>;
-      byId.set(id, { ...(byId.get(id) || {}), meta });
+      if (!isValidBundleAssetId(id)) {
+        throw new Error(`Invalid asset ID in ZIP bundle (${id})`);
+      }
+      const parsedMeta = JSON.parse(dec.decode(e.data));
+      if (!isPlainObject(parsedMeta)) {
+        throw new Error(`Invalid asset metadata in ZIP bundle (${id})`);
+      }
+      byId.set(id, { ...(byId.get(id) || {}), meta: parsedMeta });
     } else {
+      if (!isValidBundleAssetId(rest)) {
+        throw new Error(`Invalid asset ID in ZIP bundle (${rest})`);
+      }
       byId.set(rest, { ...(byId.get(rest) || {}), blob: e.data });
     }
   }

@@ -12,9 +12,13 @@ import {
   Eye,
   EyeOff,
   FileCode,
+  Film,
   KeyRound,
+  LayoutGrid,
   Maximize2,
   MoreHorizontal,
+  Music,
+  Paperclip,
   Plus,
   Redo2,
   RefreshCw,
@@ -36,13 +40,14 @@ import {
 } from '../engine/aiBridge';
 import { useStudio } from '../hooks/useStudioStore';
 import { ChatClipPlayer } from './ChatClipPlayer';
+import { ChatSlideBriefCard, ChatSlideCard } from './ChatSlideCard';
 
 const STARTER_PROMPTS = [
+  'Give me 3 hook ideas for my opening clip',
+  'Create a 5-slide carousel from my topic',
   'Make a punchy short video from my clips with bold titles',
   'Clean up the audio and cut out the long pauses',
-  'Add captions and a title card that matches my video',
-  'Make it vertical so it fits phones (9:16)',
-  'Show me a sample first, then I will decide',
+  'How do I export a GIF or SVG from my slides?',
 ];
 
 const NEXT_STEPS = [
@@ -102,6 +107,12 @@ export const AiStudioPanel: React.FC = () => {
     stopAiRequest,
     restoreToEntry,
     jumpToClipEdit,
+    openEditorPanel,
+    setSlideDeck,
+    loadSlidesAsEditableTracks,
+    updateChatSlideDeck,
+    openSlideBriefInChat,
+    dismissChatEntry,
     copyBriefText,
     copyRawText,
     setActiveModal,
@@ -123,11 +134,14 @@ export const AiStudioPanel: React.FC = () => {
   const [showFxDrawer, setShowFxDrawer] = useState(false);
   const [libraryTab, setLibraryTab] = useState<'fx' | 'anims' | 'trans'>('fx');
   const [showRefPicker, setShowRefPicker] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [composerMode, setComposerMode] = useState<'auto' | 'slide' | 'video' | 'audio'>('auto');
   const [showApiKey, setShowApiKey] = useState(false);
   const [modelFilter, setModelFilter] = useState('');
   const [modelOpen, setModelOpen] = useState(false);
   const [attachBusy, setAttachBusy] = useState(false);
   const [pasteSkillOpen, setPasteSkillOpen] = useState(false);
+  const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const [pasteSkillDraft, setPasteSkillDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [expandedSkillIds, setExpandedSkillIds] = useState<Record<string, boolean>>({});
@@ -185,6 +199,15 @@ export const AiStudioPanel: React.FC = () => {
   }, [modelOpen]);
 
   useEffect(() => {
+    if (!plusMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) setPlusMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [plusMenuOpen]);
+
+  useEffect(() => {
     if (!chatFullScreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !activeModal) {
@@ -211,7 +234,15 @@ export const AiStudioPanel: React.FC = () => {
     if (!t || aiBusy) return;
     setInput('');
     setShowRefPicker(false);
-    await sendAiPrompt(t);
+    const outgoing =
+      composerMode === 'slide' && !/\b(slide|slides|carousel|flyer|thumbnail|storyboard|deck)\b/i.test(t)
+        ? `Create a social media slide carousel: ${t}`
+        : composerMode === 'audio' && !/\b(audio|voice|music|bgm|sound|silence|pause|loudness|mute)\b/i.test(t)
+          ? `Audio edit: ${t}`
+          : composerMode === 'video' && !/\b(video|clip|cut|trim|edit|title|caption|transition|zoom)\b/i.test(t)
+            ? `Video edit: ${t}`
+            : t;
+    await sendAiPrompt(outgoing);
   };
 
   const handleFollowUp = (prefill: string) => {
@@ -1101,12 +1132,20 @@ export const AiStudioPanel: React.FC = () => {
         <>
           {/* Auto-Scan Context & Active Provider Summary Line */}
           {(project.tracks.length > 0 || byok.provider === 'openai') && (
-            <div className="pt-2 hidden sm:flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
+            <div className="pt-2 pb-1 hidden sm:flex items-center justify-between gap-4 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0 max-w-2xl w-full mx-auto">
               {project.tracks.length > 0 ? (
                 <span className="whitespace-nowrap">
-                  Layout check: text fits at <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
+                  Text fits at{' '}
+                  <strong className="font-medium text-zinc-700 dark:text-zinc-300">
+                    {layoutReport.cleanSpots.join(', ')}
+                  </strong>
                   {layoutReport.whiteSpaceZones.length > 0 && (
-                    <>White space <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}</strong></>
+                    <>
+                      {' — '}open space{' '}
+                      <strong className="font-medium text-zinc-700 dark:text-zinc-300">
+                        {layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}
+                      </strong>
+                    </>
                   )}
                 </span>
               ) : (
@@ -1116,7 +1155,7 @@ export const AiStudioPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setAiSubTab('provider')}
-                  className="text-[11px] font-mono-tabular text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                  className="text-[11px] font-mono-tabular text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {byok.model || 'Custom Provider'}
                 </button>
@@ -1125,13 +1164,16 @@ export const AiStudioPanel: React.FC = () => {
           )}
 
           {chatThreads.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-2 shrink-0" aria-label="Chat sessions">
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 shrink-0 max-w-2xl w-full mx-auto"
+              aria-label="Chat sessions"
+            >
               {chatThreads.map((t) => {
                 const active = t.id === activeThreadId;
                 return (
                   <span
                     key={t.id}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] whitespace-nowrap shrink-0 transition-colors ${
                       active
                         ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold'
                         : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700'
@@ -1140,7 +1182,7 @@ export const AiStudioPanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => selectThread(t.id)}
-                      className="max-w-[160px] truncate"
+                      className="max-w-[160px] truncate cursor-pointer"
                       title={t.title}
                     >
                       {t.title || 'Chat'}
@@ -1149,7 +1191,7 @@ export const AiStudioPanel: React.FC = () => {
                       type="button"
                       onClick={() => deleteThread(t.id)}
                       aria-label={`Delete chat ${t.title}`}
-                      className="text-zinc-500 dark:text-zinc-400 hover:text-red-500 shrink-0"
+                      className="text-zinc-500 dark:text-zinc-400 hover:text-red-500 shrink-0 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1159,28 +1201,28 @@ export const AiStudioPanel: React.FC = () => {
             </div>
           )}
 
-          {/* Open Conversational Feed — Zero Nested Div Boxes */}
-          <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 space-y-5">
+          {/* Open Conversational Feed — Centered Desktop Measure */}
+          <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 px-0.5">
+            <div className="max-w-2xl mx-auto w-full space-y-4 min-h-full flex flex-col">
             {chatLog.length === 0 ? (
-              <div className={`min-h-full flex flex-col justify-center mx-auto px-1 py-6 ${chatFullScreen ? 'max-w-md' : 'max-w-sm'}`}>
+              <div className="flex-1 flex flex-col justify-center mx-auto w-full max-w-md px-1 py-6">
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                  What would you like to make?
+                  Ask anything, draft slides, or edit your video
                 </h3>
-                <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  Just say it in your own words. You can tap any message on the left to restore your
-                  video to how it was before that step — nothing is ever lost.
+                <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  Questions get fast direct answers without touching your timeline. Ask for an edit or carousel when you want Videen to build it.
                 </p>
 
-                <div className="mt-4 divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+                <div className="mt-5 divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
                   {STARTER_PROMPTS.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => sendAiPrompt(prompt)}
-                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left text-xs text-zinc-700 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group"
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left text-[13px] text-zinc-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group cursor-pointer"
                     >
                       <span>{prompt}</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 group-hover:text-blue-500 shrink-0 transition-colors" />
+                      <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-500 shrink-0 transition-colors" />
                     </button>
                   ))}
                 </div>
@@ -1251,11 +1293,109 @@ export const AiStudioPanel: React.FC = () => {
                   const errCopyId = `${m.id}_prompt`;
                   const isPromptCopied = copiedMsgId === errCopyId;
 
+                  if (m.status === 'working') {
+                    const liveText = aiBusy && aiStreamingText && !aiStreamingText.trimStart().startsWith('{')
+                      ? aiStreamingText
+                      : '';
+                    return (
+                      <div key={m.id} className="space-y-1.5 text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+                        {liveText ? (
+                          <p className="whitespace-pre-wrap text-zinc-800 dark:text-zinc-100">{liveText}</p>
+                        ) : (
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400">{aiThinkingStep || 'Replying…'}</p>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (m.slideBrief) {
+                    return (
+                      <div key={m.id}>
+                        <ChatSlideBriefCard
+                          busy={aiBusy}
+                          onDismiss={() => dismissChatEntry(m.id)}
+                          onGenerate={(prompt, seedDeck) => {
+                            setSlideDeck(seedDeck);
+                            dismissChatEntry(m.id);
+                            void sendAiPrompt(prompt, null);
+                          }}
+                        />
+                      </div>
+                    );
+                  }
+
                   return (
-                    <div key={m.id} className="space-y-2 text-[13px] leading-relaxed">
-                      <p className={m.err ? 'text-red-600 dark:text-red-400' : 'text-zinc-800 dark:text-zinc-200'}>
-                        {m.text}
-                      </p>
+                    <div key={m.id} className="space-y-2.5 text-[13px] leading-relaxed">
+                      {m.text && (
+                        <p className={`whitespace-pre-wrap ${m.err ? 'text-red-600 dark:text-red-400' : 'text-zinc-800 dark:text-zinc-100'}`}>
+                          {m.text}
+                        </p>
+                      )}
+                      {m.slideDeck && (
+                        <ChatSlideCard
+                          deck={m.slideDeck}
+                          busy={aiBusy}
+                          onChangeDeck={(next) => updateChatSlideDeck(m.id, next)}
+                          onEditOnTimeline={(deck) => {
+                            setChatFullScreen(false);
+                            loadSlidesAsEditableTracks(deck);
+                          }}
+                          onOpenFullStudio={() => {
+                            if (m.slideDeck) setSlideDeck(m.slideDeck);
+                            setChatFullScreen(false);
+                            openEditorPanel('slides');
+                          }}
+                          onAskRevision={(revPrompt) => void sendAiPrompt(revPrompt)}
+                        />
+                      )}
+                      {(m.question || (m.choices && m.choices.length > 0) || (m.actions && m.actions.length > 0)) && (
+                        <div className="space-y-2 pt-0.5">
+                          {m.question && m.question !== m.text && (
+                            <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{m.question}</p>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {(m.actions || [])
+                              .filter((a) => !(m.slideDeck && a.kind === 'open_slides'))
+                              .map((action, aIdx) => (
+                                <button
+                                  key={`${m.id}_act_${aIdx}`}
+                                  type="button"
+                                  disabled={action.kind === 'apply_prompt' && aiBusy}
+                                  onClick={() => {
+                                    if (action.kind === 'open_slides') {
+                                      openSlideBriefInChat();
+                                    } else if (action.kind === 'open_export') {
+                                      setChatFullScreen(false);
+                                      openEditorPanel('export');
+                                    } else if (action.kind === 'open_captions') {
+                                      setChatFullScreen(false);
+                                      openEditorPanel('text');
+                                    } else if (action.kind === 'open_audio') {
+                                      setChatFullScreen(false);
+                                      openEditorPanel('audio');
+                                    } else if (action.kind === 'apply_prompt' && action.prompt) {
+                                      void sendAiPrompt(action.prompt);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 text-zinc-800 dark:text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                                >
+                                  <span>{action.label}</span>
+                                </button>
+                              ))}
+                            {(m.choices || []).map((choice, cIdx) => (
+                              <button
+                                key={`${m.id}_ch_${cIdx}`}
+                                type="button"
+                                disabled={aiBusy}
+                                onClick={() => void sendAiPrompt(choice)}
+                                className="inline-flex items-center min-h-[36px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/70 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                              >
+                                {choice}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {(m.err || m.status === 'clipboard') && (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs pt-0.5">
                           {retryText && (
@@ -1405,6 +1545,7 @@ export const AiStudioPanel: React.FC = () => {
                 );
               })
             )}
+            </div>
           </div>
 
           {/* Quick Target Picker (Stackable Clips & Cuts) when + Ref tapped */}
@@ -1516,55 +1657,17 @@ export const AiStudioPanel: React.FC = () => {
             </div>
           )}
 
-          {/* Sleek Borderless-feel Composer */}
-          <div className="pt-1 pb-2 shrink-0 space-y-1.5">
-            {aiBusy && (
-              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-3.5 py-3 space-y-1.5">
-                {['Reading your video', 'Planning the edit', 'Writing the changes', 'Applying to your video'].map(
-                  (step, i) => {
-                    const activeLabel = aiThinkingStep.replace(/…$/, '');
-                    const currentIdx = Math.max(
-                      0,
-                      ['Reading your video', 'Planning your edit', 'Writing the edit', 'Applying to your video'].findIndex(
-                        (s) => s.replace(/…$/, '') === activeLabel
-                      )
-                    );
-                    const done = i < currentIdx;
-                    const active = i === currentIdx;
-                    return (
-                      <div key={step} className="flex items-center gap-2 text-[12px]">
-                        <span
-                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 text-[10px] ${
-                            done
-                              ? 'bg-emerald-500 text-white'
-                              : active
-                                ? 'bg-blue-600 text-white animate-pulse'
-                                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
-                          }`}
-                        >
-                          {done ? '✓' : active ? '•' : i + 1}
-                        </span>
-                        <span
-                          className={
-                            active
-                              ? 'font-medium text-zinc-900 dark:text-zinc-100'
-                              : done
-                                ? 'text-zinc-500 dark:text-zinc-400'
-                                : 'text-zinc-500 dark:text-zinc-500'
-                          }
-                        >
-                          {step}
-                        </span>
-                      </div>
-                    );
-                  }
-                )}
+          {/* Sleek Flat Composer — Centered Desktop Measure */}
+          <div className="pt-1.5 pb-2 shrink-0 space-y-1.5 max-w-2xl w-full mx-auto">
+            {aiBusy && chatLog[chatLog.length - 1]?.kind === 'res' && (
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-3 py-2 flex items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+                <span className="font-medium">{aiThinkingStep || 'Planning your edit…'}</span>
                 {aiStreamingText && (
-                  <details className="pt-1">
-                    <summary className="text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer">
-                      Technical details
+                  <details className="text-right">
+                    <summary className="text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer">
+                      Details
                     </summary>
-                    <pre className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400 max-h-24 overflow-y-auto studio-scroll whitespace-pre-wrap break-words bg-white dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2 mt-1.5">
+                    <pre className="text-left text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400 max-h-24 overflow-y-auto studio-scroll whitespace-pre-wrap break-words bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2 mt-1.5">
                       {aiStreamingText.slice(-1500)}
                     </pre>
                   </details>
@@ -1576,18 +1679,116 @@ export const AiStudioPanel: React.FC = () => {
                 Adding to the project and telling the AI…
               </p>
             )}
+            {composerMode !== 'auto' && (
+              <div className="flex items-center gap-1.5 px-1">
+                <span className="inline-flex items-center gap-1.5 h-6 pl-2 pr-1 rounded-md bg-blue-600/12 text-blue-700 dark:text-blue-300 text-[11px] font-medium">
+                  <span>
+                    {composerMode === 'slide'
+                      ? 'Social slide mode'
+                      : composerMode === 'video'
+                        ? 'Video edit mode'
+                        : 'Audio edit mode'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setComposerMode('auto')}
+                    aria-label="Clear mode"
+                    className="w-4 h-4 rounded hover:bg-blue-600/20 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              </div>
+            )}
             <div className="flex items-end gap-1.5 rounded-2xl bg-zinc-100 dark:bg-zinc-900 px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-blue-600/40 transition-shadow">
-              <button
-                type="button"
-                disabled={aiBusy || attachBusy}
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Attach image, audio, or video"
-                data-help-title="Attach an asset"
-                data-help-desc="Adds your image, audio, or video to the project and tells the AI about it, so it can use it as a clip, a sound effect, or background music."
-                className="w-8 h-8 mb-0.5 rounded-xl flex items-center justify-center shrink-0 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-30 transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
+              <div className="relative" ref={plusMenuRef}>
+                <button
+                  type="button"
+                  disabled={aiBusy || attachBusy}
+                  onClick={() => setPlusMenuOpen((v) => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={plusMenuOpen}
+                  aria-label="Choose mode or attach file"
+                  className={`w-8 h-8 mb-0.5 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    plusMenuOpen
+                      ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950'
+                      : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                  } disabled:opacity-30`}
+                >
+                  <Plus className={`w-4 h-4 transition-transform ${plusMenuOpen ? 'rotate-45' : ''}`} />
+                </button>
+                {plusMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute bottom-full mb-2 left-0 w-60 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg py-1.5 z-40 text-xs"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        setComposerMode('slide');
+                        openSlideBriefInChat();
+                      }}
+                      className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <LayoutGrid className="w-4 h-4 text-blue-600 shrink-0" />
+                      <div>
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100">Social slide / carousel</div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Pick style, ratio & render in chat</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        setComposerMode('video');
+                        inputRef.current?.focus();
+                      }}
+                      className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Film className="w-4 h-4 text-zinc-600 dark:text-zinc-300 shrink-0" />
+                      <div>
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100">Video edit</div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Cut, animate, titles & transitions</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        setComposerMode('audio');
+                        inputRef.current?.focus();
+                      }}
+                      className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Music className="w-4 h-4 text-zinc-600 dark:text-zinc-300 shrink-0" />
+                      <div>
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100">Audio edit</div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Voiceover, music, pauses & levels</div>
+                      </div>
+                    </button>
+                    <div className="my-1 border-t border-zinc-200 dark:border-zinc-800" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Paperclip className="w-4 h-4 text-zinc-600 dark:text-zinc-300 shrink-0" />
+                      <div>
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100">Attach media file</div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Image, audio, or video</div>
+                      </div>
+                    </button>
+                  </div>
+                )}
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1606,7 +1807,7 @@ export const AiStudioPanel: React.FC = () => {
                 aria-label="Pin clips or cuts to AI"
                 data-help-title="Stack Clip & Transition References"
                 data-help-desc="Tap to pin specific clips, images, or transitions so the AI edits only those spots."
-                className={`w-8 h-8 mb-0.5 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                className={`w-8 h-8 mb-0.5 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                   showRefPicker || aiRefs.length > 0
                     ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
                     : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -1631,7 +1832,13 @@ export const AiStudioPanel: React.FC = () => {
                 placeholder={
                   aiRefs.length
                     ? `Edit ${aiRefs.map((r) => r.label).join(' + ')}…`
-                    : 'Ask AI to edit a clip or cut…'
+                    : composerMode === 'slide'
+                      ? 'Describe your carousel or thumbnail…'
+                      : composerMode === 'video'
+                        ? 'Describe the video edit…'
+                        : composerMode === 'audio'
+                          ? 'Describe the audio change…'
+                          : 'Ask a question, draft slides, or request an edit…'
                 }
                 className="flex-1 min-h-[36px] max-h-28 py-1.5 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />

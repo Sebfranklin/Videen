@@ -702,9 +702,14 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
 
         <div className="grid grid-cols-4 gap-2">
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">Size</label>
+            <label htmlFor="cap-size" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+              Size (px)
+            </label>
             <input
+              id="cap-size"
+              name="captionSize"
               type="number"
+              aria-label="Caption font size in pixels"
               min={16}
               max={88}
               value={st.size}
@@ -717,9 +722,14 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             />
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">Height</label>
+            <label htmlFor="cap-y" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+              Position Y
+            </label>
             <input
+              id="cap-y"
+              name="captionY"
               type="number"
+              aria-label="Caption vertical position (0.08 top to 0.92 bottom)"
               min={0.08}
               max={0.92}
               step={0.02}
@@ -733,9 +743,14 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             />
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">Color</label>
+            <label htmlFor="cap-color" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+              Color
+            </label>
             <input
+              id="cap-color"
+              name="captionColor"
               type="color"
+              aria-label="Caption text color"
               value={st.color}
               onChange={(e) =>
                 updateProject((d) => {
@@ -746,9 +761,14 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             />
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">Active</label>
+            <label htmlFor="cap-highlight" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+              Active
+            </label>
             <input
+              id="cap-highlight"
+              name="captionHighlight"
               type="color"
+              aria-label="Caption active word highlight color"
               value={st.highlight}
               onChange={(e) =>
                 updateProject((d) => {
@@ -896,8 +916,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
 
           {!voice && audioPoolAssets.length > 0 && (
             <div className="flex items-center gap-2">
-              <label className="text-[11px] text-zinc-500 shrink-0">From library:</label>
+              <label htmlFor="voice-library-select" className="text-[11px] text-zinc-600 dark:text-zinc-400 shrink-0">
+                From library:
+              </label>
               <select
+                id="voice-library-select"
+                name="voiceLibraryAsset"
                 value=""
                 onChange={(e) => {
                   const found = audioPoolAssets.find((a) => a.id === e.target.value);
@@ -963,8 +987,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
               {/* Trim Start / Trim End / Timeline Delay */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">Trim Start (s)</label>
+                  <label htmlFor="voice-trim-in" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                    Trim Start (s)
+                  </label>
                   <input
+                    id="voice-trim-in"
+                    name="voiceTrimIn"
                     type="number"
                     min={0}
                     max={Math.max(0, voiceWin.outSec - 0.1)}
@@ -981,8 +1009,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">Trim End (s)</label>
+                  <label htmlFor="voice-trim-out" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                    Trim End (s)
+                  </label>
                   <input
+                    id="voice-trim-out"
+                    name="voiceTrimOut"
                     type="number"
                     min={voiceWin.inSec + 0.1}
                     max={voiceBuf ? Number(voiceBuf.duration.toFixed(2)) : 3600}
@@ -1000,7 +1032,9 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] text-zinc-500">Delay (s)</label>
+                    <label htmlFor="voice-delay" className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                      Delay (s)
+                    </label>
                     <button
                       type="button"
                       onClick={() =>
@@ -1014,6 +1048,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                     </button>
                   </div>
                   <input
+                    id="voice-delay"
+                    name="voiceDelay"
                     type="number"
                     min={0}
                     max={600}
@@ -1032,10 +1068,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
               {/* Volume + Fade In + Fade Out */}
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                  <label htmlFor="voice-vol" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1 font-mono-tabular">
                     Gain {Math.round(voiceWin.vol * 100)}%
                   </label>
                   <input
+                    id="voice-vol"
+                    name="voiceVolume"
                     type="range"
                     min={0}
                     max={1.6}
@@ -1051,10 +1089,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                  <label htmlFor="voice-fade-in" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1 font-mono-tabular">
                     Fade In {voiceWin.fadeIn.toFixed(2)}s
                   </label>
                   <input
+                    id="voice-fade-in"
+                    name="voiceFadeIn"
                     type="range"
                     min={0}
                     max={5}
@@ -1074,10 +1114,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                  <label htmlFor="voice-fade-out" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1 font-mono-tabular">
                     Fade Out {voiceWin.fadeOut.toFixed(2)}s
                   </label>
                   <input
+                    id="voice-fade-out"
+                    name="voiceFadeOut"
                     type="range"
                     min={0}
                     max={5}
@@ -1190,8 +1232,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
 
           {!bgm && audioPoolAssets.length > 0 && (
             <div className="flex items-center gap-2">
-              <label className="text-[11px] text-zinc-500 shrink-0">From library:</label>
+              <label htmlFor="bgm-library-select" className="text-[11px] text-zinc-600 dark:text-zinc-400 shrink-0">
+                From library:
+              </label>
               <select
+                id="bgm-library-select"
+                name="bgmLibraryAsset"
                 value=""
                 onChange={(e) => {
                   const found = audioPoolAssets.find((a) => a.id === e.target.value);
@@ -1255,8 +1301,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
               {/* Trim Start / Trim End / Timeline Delay */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">Trim Start (s)</label>
+                  <label htmlFor="bgm-trim-in" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1">
+                    Trim Start (s)
+                  </label>
                   <input
+                    id="bgm-trim-in"
+                    name="bgmTrimIn"
                     type="number"
                     min={0}
                     max={Math.max(0, bgmWin.outSec - 0.1)}
@@ -1274,7 +1324,9 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] text-zinc-500">Trim End (s)</label>
+                    <label htmlFor="bgm-trim-out" className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                      Trim End (s)
+                    </label>
                     {totalDuration > 0.2 && (
                       <button
                         type="button"
@@ -1293,6 +1345,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                     )}
                   </div>
                   <input
+                    id="bgm-trim-out"
+                    name="bgmTrimOut"
                     type="number"
                     min={bgmWin.inSec + 0.1}
                     max={bgmBuf ? Number(bgmBuf.duration.toFixed(2)) : 3600}
@@ -1310,7 +1364,9 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] text-zinc-500">Delay (s)</label>
+                    <label htmlFor="bgm-delay" className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                      Delay (s)
+                    </label>
                     <button
                       type="button"
                       onClick={() =>
@@ -1324,6 +1380,8 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                     </button>
                   </div>
                   <input
+                    id="bgm-delay"
+                    name="bgmDelay"
                     type="number"
                     min={0}
                     max={600}
@@ -1342,10 +1400,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
               {/* Volume + Fade In + Fade Out */}
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                  <label htmlFor="bgm-vol" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1 font-mono-tabular">
                     Music {Math.round(bgmWin.vol * 100)}%
                   </label>
                   <input
+                    id="bgm-vol"
+                    name="bgmVolume"
                     type="range"
                     min={0}
                     max={1}
@@ -1361,10 +1421,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                  <label htmlFor="bgm-fade-in" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1 font-mono-tabular">
                     Fade In {bgmWin.fadeIn.toFixed(2)}s
                   </label>
                   <input
+                    id="bgm-fade-in"
+                    name="bgmFadeIn"
                     type="range"
                     min={0}
                     max={8}
@@ -1380,10 +1442,12 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1 font-mono-tabular">
+                  <label htmlFor="bgm-fade-out" className="block text-[11px] text-zinc-600 dark:text-zinc-400 mb-1 font-mono-tabular">
                     Fade Out {bgmWin.fadeOut.toFixed(2)}s
                   </label>
                   <input
+                    id="bgm-fade-out"
+                    name="bgmFadeOut"
                     type="range"
                     min={0}
                     max={8}

@@ -70,6 +70,8 @@ export const ProjectsHub: React.FC = () => {
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmCleanUnused, setConfirmCleanUnused] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -92,6 +94,7 @@ export const ProjectsHub: React.FC = () => {
     const onDown = (e: PointerEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
         setMenuOpenId(null);
+        setConfirmDeleteId(null);
       }
     };
     window.addEventListener('pointerdown', onDown);
@@ -146,7 +149,8 @@ export const ProjectsHub: React.FC = () => {
           className="flex-1 min-w-0 flex items-center gap-3 text-left"
         >
           {(() => {
-            const cardTrack = !rec.thumbUrl
+            const tplPrev = !rec.thumbUrl ? rec.templatePreview : undefined;
+            const cardTrack = !rec.thumbUrl && !tplPrev
               ? rec.project?.tracks?.find((t) => t.type === 'card' && t.card)
               : undefined;
             const card = cardTrack?.card;
@@ -154,6 +158,40 @@ export const ProjectsHub: React.FC = () => {
               <div className="relative w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl overflow-hidden bg-zinc-900 shrink-0 flex items-center justify-center">
                 {rec.thumbUrl ? (
                   <img src={rec.thumbUrl} alt={rec.title} width={72} height={72} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                ) : tplPrev ? (
+                  <div
+                    className="relative w-full h-full px-1.5 pt-2 pb-4 flex flex-col justify-between text-left"
+                    style={{
+                      background: `linear-gradient(155deg, ${tplPrev.bg1 || '#070B19'}, ${tplPrev.bg2 || '#143296'})`,
+                      color: tplPrev.textColor || '#FFFFFF',
+                    }}
+                  >
+                    <div
+                      className="absolute inset-x-0 top-0 h-0.5"
+                      style={{ backgroundColor: tplPrev.accent || '#38BDF8' }}
+                    />
+                    <span
+                      className="text-[9px] sm:text-[10px] font-bold leading-[1.05] tracking-tight line-clamp-2"
+                      style={{ whiteSpace: 'pre-line' }}
+                    >
+                      {tplPrev.headline || rec.title}
+                    </span>
+                    {tplPrev.beats.length > 0 && tplPrev.duration > 0 && (
+                      <div className="flex items-center gap-0.5">
+                        {tplPrev.beats.slice(0, 4).map((beat, idx) => (
+                          <span key={idx} className="h-0.5 flex-1 rounded-full bg-white/25 overflow-hidden">
+                            <span
+                              className="block h-full rounded-full"
+                              style={{
+                                width: `${Math.max(15, Math.round((beat.duration / tplPrev.duration) * 100))}%`,
+                                backgroundColor: tplPrev.accent || '#38BDF8',
+                              }}
+                            />
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ) : card ? (
                   <div
                     className="relative w-full h-full px-1.5 py-2 flex items-center justify-center text-center"
@@ -245,17 +283,37 @@ export const ProjectsHub: React.FC = () => {
                 <Copy className="w-3.5 h-3.5 text-zinc-400" />
                 <span>Duplicate</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpenId(null);
-                  if (window.confirm(`Delete "${rec.title}"? This cannot be undone.`)) deleteProjectById(rec.id);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2 text-left text-red-500 hover:bg-red-500/10"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
-              </button>
+              {confirmDeleteId === rec.id ? (
+                <div className="px-2 py-1.5 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpenId(null);
+                      setConfirmDeleteId(null);
+                      deleteProjectById(rec.id);
+                    }}
+                    className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="flex-1 py-1.5 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 text-[11px] font-medium"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(rec.id)}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-red-500 hover:bg-red-500/10"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -405,7 +463,7 @@ export const ProjectsHub: React.FC = () => {
                     const headline = preview.beats[0]?.text || card?.headline || preview.track.label;
                     return (
                       <div
-                        className="relative mb-2 h-20 overflow-hidden rounded-xl px-3 py-2.5"
+                        className="relative mb-2 h-[84px] overflow-hidden rounded-xl px-2.5 sm:px-3 py-2 flex flex-col justify-between gap-1"
                         style={{
                           backgroundColor: card?.bg1 || '#111827',
                           color: card?.textColor || '#fff',
@@ -415,15 +473,20 @@ export const ProjectsHub: React.FC = () => {
                           className="absolute inset-x-0 top-0 h-0.5"
                           style={{ backgroundColor: card?.accent || '#38bdf8' }}
                         />
-                        {card?.badge && (
-                          <span className="absolute right-2 top-2 rounded-full bg-black/25 px-1.5 py-0.5 text-[9px] font-semibold">
-                            {card.badge}
-                          </span>
-                        )}
-                        <div className="max-w-[82%] text-[15px] font-semibold leading-[1.05] tracking-tight" style={{ whiteSpace: 'pre-line' }}>
-                          {headline}
+                        <div className="flex items-start justify-between gap-1.5 min-w-0">
+                          <div
+                            className="min-w-0 text-[13px] sm:text-[14px] font-semibold leading-[1.08] tracking-tight line-clamp-3"
+                            style={{ whiteSpace: 'pre-line' }}
+                          >
+                            {headline}
+                          </div>
+                          {card?.badge && (
+                            <span className="shrink-0 rounded-full bg-black/30 px-1.5 py-0.5 text-[9px] font-semibold leading-none mt-0.5">
+                              {card.badge}
+                            </span>
+                          )}
                         </div>
-                        <div className="absolute inset-x-3 bottom-2 flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 pt-0.5 shrink-0">
                           {preview.beats.slice(0, 5).map((beat, index) => (
                             <span key={`${beat.text}-${index}`} className="h-1 flex-1 rounded-full bg-white/25">
                               <span
@@ -481,17 +544,36 @@ export const ProjectsHub: React.FC = () => {
               </button>
             </div>
 
-            {hubTab === 'media' && assets.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Remove media not used by any project? This cannot be undone.')) purgeUnusedMedia();
-                }}
-                className="pb-2 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-red-500 transition-colors"
-              >
-                Clean Unused
-              </button>
-            )}
+            {hubTab === 'media' && assets.length > 0 &&
+              (confirmCleanUnused ? (
+                <div className="pb-2 flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmCleanUnused(false);
+                      purgeUnusedMedia();
+                    }}
+                    className="font-semibold text-red-500 hover:text-red-400"
+                  >
+                    Confirm clean
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCleanUnused(false)}
+                    className="font-medium text-zinc-500 hover:text-zinc-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmCleanUnused(true)}
+                  className="pb-2 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-red-500 transition-colors"
+                >
+                  Clean Unused
+                </button>
+              ))}
           </div>
 
           {/* Tab Body */}

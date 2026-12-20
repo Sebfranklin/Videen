@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -40,7 +40,24 @@ export const MediaSelectView: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<AssetMeta | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+
+  useEffect(() => {
+    if (!previewAsset) {
+      setPreviewUrl(null);
+      return;
+    }
+    if (previewAsset.type === 'image' && previewAsset.thumbUrl) {
+      setPreviewUrl(previewAsset.thumbUrl);
+      return;
+    }
+    const url = URL.createObjectURL(previewAsset.blob);
+    setPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [previewAsset]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -346,26 +363,26 @@ export const MediaSelectView: React.FC = () => {
               </button>
             </div>
             <div className="p-3 bg-black flex items-center justify-center max-h-[60dvh]">
-              {previewAsset.type === 'video' ? (
+              {previewUrl && previewAsset.type === 'video' ? (
                 <video
-                  src={URL.createObjectURL(previewAsset.blob)}
+                  src={previewUrl}
                   controls
                   autoPlay
                   playsInline
                   className="max-h-[55dvh] rounded-lg"
                 />
-              ) : previewAsset.type === 'audio' ? (
-                <audio src={URL.createObjectURL(previewAsset.blob)} controls className="w-full" />
-              ) : (
+              ) : previewUrl && previewAsset.type === 'audio' ? (
+                <audio src={previewUrl} controls className="w-full" />
+              ) : previewUrl ? (
                 <img
-                  src={previewAsset.thumbUrl || URL.createObjectURL(previewAsset.blob)}
+                  src={previewUrl}
                   alt={previewAsset.name}
                   width={720}
                   height={405}
                   decoding="async"
                   className="max-h-[55dvh] rounded-lg object-contain"
                 />
-              )}
+              ) : null}
             </div>
             <div className="p-3 flex justify-end border-t border-zinc-800">
               <button

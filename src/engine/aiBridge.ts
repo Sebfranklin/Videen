@@ -1,5 +1,6 @@
 import type {
   AiProposalData,
+  AiQuickAction,
   AiReference,
   AiScratchpad,
   AiTweakParam,
@@ -28,6 +29,14 @@ import type {
   Track,
   TransitionType,
 } from '../types/studio';
+import {
+  FLYER_CAROUSEL_SKILL_ID,
+  FLYER_CAROUSEL_SKILL_MD,
+  UNVIBE_SKILL_ID,
+  UNVIBE_SKILL_MD,
+  promptNeedsSlideSkills,
+  promptNeedsUnvibeSkill,
+} from './slideSkills';
 import { ANIM_PRESETS, RATIOS, computeTimeline, emptyProject, getTrackDuration } from './renderer';
 import {
   DEFAULT_ANIM_VAULT,
@@ -171,6 +180,20 @@ export const DEFAULT_SKILLS: SkillDoc[] = [
     content: CINETIC_REFERENCES_MD,
   },
   {
+    id: FLYER_CAROUSEL_SKILL_ID,
+    name: 'flyer-carousel.md',
+    enabled: true,
+    builtIn: true,
+    content: FLYER_CAROUSEL_SKILL_MD,
+  },
+  {
+    id: UNVIBE_SKILL_ID,
+    name: 'unvibe.md',
+    enabled: true,
+    builtIn: true,
+    content: UNVIBE_SKILL_MD,
+  },
+  {
     id: 'skill_creative',
     name: 'creative-direction.md',
     enabled: true,
@@ -191,13 +214,177 @@ export const DEFAULT_SKILLS: SkillDoc[] = [
   },
 ];
 
-export function buildSystemSkillPrompt(skills: SkillDoc[] = []): string {
-  const active = skills.filter((s) => s.enabled && s.content.trim());
+export type AiIntent = 'chat' | 'slides' | 'edit' | 'audit';
+
+const EXPLICIT_EDIT_RE =
+  /\b(add|apply|attach|change|clear|convert|create|crop|cut|delete|dim|duck|edit|fade|fix|highlight|insert|keep|lower|make|move|mute|normalize|overlay|pace|polish|raise|reframe|remove|rename|reorder|replace|resize|reverse|ripple|set|shorten|slow|speed|split|style|swap|sync|tighten|title\s*card|transition|trim|turn|unmute|update|upscale|zoom|9:16|16:9|1:1|5:4|caption|subtitle|bgm|music|voiceover|voice\s*over|pause|silence|effect|fx|animation|anim)\b/i;
+
+const EXPLICIT_CHAT_RE =
+  /^\s*(hi|hey|hello|yo|sup|thanks|thank you|ok|okay|cool|nice|great|what|why|how|when|where|who|which|can you explain|explain|tell me|give me ideas|brainstorm|suggest|recommend|compare|help|is it|does|do you|are you|should i|could i)\b/i;
+
+const SLIDE_CREATE_RE =
+  /\b(create|make|build|design|draft|generate|revise|update|turn .* into)\b[\s\S]{0,60}\b(slide|slides|carousel|flyer|thumbnail|storyboard|deck)\b/i;
+
+export function classifyAiIntent(prompt?: string, hasPinnedRefs = false): AiIntent {
+  const clean = (prompt || '').trim();
+  if (!clean) return 'chat';
+  if (hasPinnedRefs) return 'edit';
+
+  const wantsSlides = promptNeedsSlideSkills(clean);
+  const wantsAudit = /\b(unvibe|audit|wcag|contrast\s*check|contrast\s*ratio|design\s*review|check\s*contrast)\b/i.test(clean);
+  const startsAsQuestion = EXPLICIT_CHAT_RE.test(clean) || /\?\s*$/.test(clean);
+  const asksToCreateSlides = SLIDE_CREATE_RE.test(clean);
+
+  // Explicit slide/carousel creation goes straight to slides mode.
+  if (asksToCreateSlides) return 'slides';
+
+  // Pure questions about slides/features/editing stay in fast chat mode unless paired with clear edit command.
+  if (startsAsQuestion && !/\b(do it|apply it|go ahead|make those changes|change it|edit my|cut my|trim my|add captions to|put a|draft a|build a)\b/i.test(clean)) {
+    return wantsAudit ? 'audit' : 'chat';
+  }
+
+  if (wantsAudit && !EXPLICIT_EDIT_RE.test(clean.replace(/\bpolish\b/gi, ''))) {
+    return 'audit';
+  }
+
+  if (wantsSlides && !EXPLICIT_EDIT_RE.test(clean.replace(/\b(slide|slides|carousel|flyer|thumbnail|storyboard|deck)\b/gi, ''))) {
+    return 'chat';
+  }
+
+  if (wantsSlides) return 'slides';
+  if (EXPLICIT_EDIT_RE.test(clean)) return 'edit';
+  return 'chat';
+}
+
+const VALID_QUICK_ACTIONS = new Set<AiQuickAction['kind']>([
+  'open_slides',
+  'open_export',
+  'open_captions',
+  'open_audio',
+  'apply_prompt',
+]);
+
+function sanitizeQuickActions(raw: unknown): AiQuickAction[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: AiQuickAction[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 48) : '';
+    const rawKind = typeof obj.kind === 'string' ? obj.kind.trim() : '';
+    if (!label || !VALID_QUICK_ACTIONS.has(rawKind as AiQuickAction['kind'])) continue;
+    const kind = rawKind as AiQuickAction['kind'];
+    const prompt = typeof obj.prompt === 'string' && obj.prompt.trim() ? obj.prompt.trim().slice(0, 240) : undefined;
+    if (kind === 'apply_prompt' && !prompt) continue;
+    out.push(prompt ? { label, kind, prompt } : { label, kind });
+    if (out.length >= 4) break;
+  }
+  return out.length ? out : undefined;
+}
+
+export function parseConversationalAiReply(raw: string): {
+  text: string;
+  question?: string;
+  choices?: string[];
+  actions?: AiQuickAction[];
+} | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+
+  // Attempt JSON extraction only when payload actually contains JSON object markers.
+  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fence ? fence[1].trim() : trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed : '';
+  if (candidate) {
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { text: trimmed };
+      }
+      // If JSON actually carries mutations or a slideDeck, let the specialized handlers run.
+      if (parsed.slideDeck || Array.isArray(parsed.slides)) return null;
+      if (parsed.v === 1 && Array.isArray(parsed.tracks)) return null;
+      if (typeof parsed.code === 'string') return null;
+      if (Array.isArray(parsed.ops) && parsed.ops.length > 0) return null;
+
+      const summary =
+        typeof parsed.summary === 'string' && parsed.summary.trim()
+          ? parsed.summary.trim()
+          : typeof parsed.reply === 'string' && parsed.reply.trim()
+            ? parsed.reply.trim()
+            : typeof parsed.message === 'string' && parsed.message.trim()
+              ? parsed.message.trim()
+              : '';
+      const question =
+        typeof parsed.question === 'string' && parsed.question.trim()
+          ? parsed.question.trim().slice(0, 180)
+          : undefined;
+      const choices = Array.isArray(parsed.choices)
+        ? (parsed.choices as unknown[])
+            .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+            .map((c) => c.trim().slice(0, 64))
+            .slice(0, 4)
+        : undefined;
+      const actions = sanitizeQuickActions(parsed.actions);
+      const text = summary || question || 'Here are a few options.';
+      return { text, question, choices: choices?.length ? choices : undefined, actions };
+    } catch {
+      // Fall through to plain-text handling
+    }
+  }
+
+  // Plain natural-language answer (no tools invoked) — strip any dangling outer quotes/whitespace.
+  return { text: trimmed };
+}
+
+export function buildSystemSkillPrompt(
+  skills: SkillDoc[] = [],
+  userPrompt?: string,
+  intentOverride?: AiIntent
+): string {
+  const intent = intentOverride || (userPrompt !== undefined ? classifyAiIntent(userPrompt) : 'edit');
+
+  // Fast conversational path: keep system prompt tiny so replies land immediately without firing tools.
+  if (intent === 'chat') {
+    return `You are Videen's concise, helpful creative assistant.
+Answer the user directly and quickly in natural plain text (or short bullets). Do NOT generate JSON edit ops, do NOT edit the timeline, and do NOT build a slideDeck unless the user explicitly asked you to make or change something.
+Only when offering interactive next steps helps, you may reply with a tiny JSON object:
+{"summary":"Brief helpful answer","choices":["Option 1","Option 2"],"actions":[{"label":"Open Social Slides","kind":"open_slides"}]}
+Allowed action kinds: "open_slides", "open_export", "open_captions", "open_audio", "apply_prompt" (include "prompt").
+Otherwise, just answer cleanly in 1–4 short sentences with zero fluff.`;
+  }
+
+  if (intent === 'audit') {
+    const unvibeSkill = skills.find((s) => s.id === UNVIBE_SKILL_ID);
+    const unvibeBody = unvibeSkill?.content.trim() || UNVIBE_SKILL_MD;
+    return `You are Videen's design craft reviewer. Report findings crisply as "where — rule — fix" with no filler and do NOT emit timeline ops unless explicitly asked.\n\n${unvibeBody}`;
+  }
+
+  if (intent === 'slides') {
+    const flyerSkill = skills.find((s) => s.id === FLYER_CAROUSEL_SKILL_ID);
+    const unvibeSkill = skills.find((s) => s.id === UNVIBE_SKILL_ID);
+    const flyerBody = flyerSkill?.content.trim() || FLYER_CAROUSEL_SKILL_MD;
+    const unvibeBody = unvibeSkill?.content.trim() || UNVIBE_SKILL_MD;
+    return `You are Videen's Social Slides & Thumbnail designer. Return a single JSON object with "summary", "ops": [], and "slideDeck" in "status": "storyboard" so Videen opens the storyboard for approval and offline JPG/PNG/GIF/SVG export.\n\n### flyer-carousel.md\n${flyerBody}\n\n### unvibe.md\n${unvibeBody}`;
+  }
+
+  // Full video editing path
+  const needsSlides = promptNeedsSlideSkills(userPrompt);
+  const needsUnvibe = promptNeedsUnvibeSkill(userPrompt);
+  const active = skills.filter((s) => {
+    if (!s.content.trim()) return false;
+    // Skip slide/unvibe skills on pure video edit turns to keep prompts lean and fast.
+    if (s.id === FLYER_CAROUSEL_SKILL_ID && !needsSlides) return false;
+    if (s.id === UNVIBE_SKILL_ID && !needsUnvibe) return false;
+    if (s.enabled) return true;
+    if (needsSlides && s.id === FLYER_CAROUSEL_SKILL_ID) return true;
+    if (needsUnvibe && s.id === UNVIBE_SKILL_ID) return true;
+    return false;
+  });
   const customBlock = active.length
     ? `\n\n## Optional User Guidelines (.md)\n` +
       active.map((s) => `### ${s.name}\n${s.content.trim()}`).join('\n\n')
     : '';
-  const replyVsActionRule = `\n\n## Reply vs Action Rule\nIf the user is asking a question, greeting, or asking for advice, ideas, or an explanation—and NOT asking to edit, add, remove, or change the video/project—answer in "summary" only and return "ops": []. Only emit "ops" when the user explicitly asks to modify the project.`;
+  const replyVsActionRule = `\n\n## Reply vs Action Rule\nIf the user is asking a question, greeting, or asking for ideas/explanations—NOT asking to edit the video—reply briefly in plain text without "ops". Only emit JSON "ops" when the user explicitly requests a change.`;
   return `${FULL_SKILL}${replyVsActionRule}${customBlock}`;
 }
 
@@ -992,11 +1179,14 @@ export function applyAiOps(
   scratchpad?: AiScratchpad;
   tags: string[];
   fixed: number;
+  opsCount: number;
+  hasMutations: boolean;
   focusSpan: FocusSpan;
   proposalMeta: Omit<AiProposalData, 'raw' | 'stagedProject' | 'stagedFxVault' | 'stagedAnimVault' | 'stagedTransVault'>;
 } {
   const data = extractJsonPayload(raw);
   const tags = describeOps(data);
+  const opsCount = Array.isArray(data.ops) ? data.ops.length : 0;
   const scratchpad = parseScratchpad(data.scratchpad);
   let sum = typeof data.summary === 'string' ? data.summary : 'Applied AI edits';
   let next = structuredClone(current);
@@ -1359,6 +1549,14 @@ export function applyAiOps(
     ? 'fx'
     : 'scene';
 
+  const hasMutations =
+    (data.v === 1 && Array.isArray(data.tracks)) ||
+    opsCount > 0 ||
+    typeof data.code === 'string' ||
+    createdCustomAnims.length > 0 ||
+    createdCustomTransitions.length > 0 ||
+    createdCustomFx.length > 0;
+
   return {
     project: sanitized,
     nextVault,
@@ -1368,6 +1566,8 @@ export function applyAiOps(
     scratchpad,
     tags,
     fixed,
+    opsCount,
+    hasMutations,
     focusSpan,
     proposalMeta: {
       mode: data.mode === 'proposal' ? 'proposal' : 'apply',

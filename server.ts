@@ -1,7 +1,25 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+
+type CreateMcpServerFn = () => McpServer;
+
+let cachedCreateMcpServer: CreateMcpServerFn | null = null;
+async function loadCreateVideenMcpServer(): Promise<CreateMcpServerFn> {
+  if (cachedCreateMcpServer) return cachedCreateMcpServer;
+  const distBundle = path.resolve(process.cwd(), 'dist', 'videenMcp.mjs');
+  const mod = fs.existsSync(distBundle)
+    ? ((await import(pathToFileURL(distBundle).href)) as { createVideenMcpServer: CreateMcpServerFn })
+    : ((await import('./src/mcp/videenMcp')) as { createVideenMcpServer: CreateMcpServerFn });
+  cachedCreateMcpServer = mod.createVideenMcpServer;
+  return cachedCreateMcpServer;
+}
 
 dotenv.config();
 
@@ -33,6 +51,32 @@ const TOKENHARBOR_MODEL = (process.env.TOKENHARBOR_MODEL || TOKENHARBOR_MODELS[0
 
 async function startServer() {
   const app = express();
+  app.use('/mcp', express.json({ limit: '8mb' }));
+  app.use(
+    '/mcp',
+    (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (!err || typeof err !== 'object') return next();
+      const e = err as { status?: number; type?: string };
+      res.setHeader('Cache-Control', 'no-store');
+      if (e.type === 'entity.too.large' || e.status === 413) {
+        res.status(413).json({
+          jsonrpc: '2.0',
+          error: { code: -32600, message: 'MCP request body exceeds 8 MB limit.' },
+          id: null,
+        });
+        return;
+      }
+      if (e.status === 400 || e.type === 'entity.parse.failed') {
+        res.status(400).json({
+          jsonrpc: '2.0',
+          error: { code: -32700, message: 'Parse error: invalid JSON payload.' },
+          id: null,
+        });
+        return;
+      }
+      next(err);
+    }
+  );
   app.use(express.json({ limit: '6mb' }));
 
   // SSRF guard: a caller-supplied provider base must never reach loopback,
@@ -550,6 +594,136 @@ async function startServer() {
         error: e?.message || 'AI request failed.',
       });
     }
+  });
+
+  const sha256Digest = (value: string): Buffer =>
+    crypto.createHash('sha256').update(value, 'utf8').digest();
+
+  const isLoopbackHostname = (rawHost: string): boolean => {
+    const h = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+  };
+
+  const isDirectLoopback = (req: express.Request): boolean => {
+    if (req.headers['x-forwarded-for'] || req.headers.forwarded || req.headers['x-real-ip']) {
+      return false;
+    }
+    const addr = req.socket?.remoteAddress || '';
+    if (addr !== '127.0.0.1' && addr !== '::1' && addr !== '::ffff:127.0.0.1') {
+      return false;
+    }
+    // Reject DNS-rebinding Host headers and cross-origin browser requests.
+    const hostHeader = req.headers.host;
+    if (hostHeader) {
+      try {
+        const parsedHost = new URL(`http://${hostHeader}`).hostname;
+        if (!isLoopbackHostname(parsedHost)) return false;
+      } catch {
+        return false;
+      }
+    }
+    const originHeader = req.headers.origin;
+    if (originHeader) {
+      try {
+        const parsedOrigin = new URL(originHeader).hostname;
+        if (!isLoopbackHostname(parsedOrigin)) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const verifyMcpAuth = (req: express.Request, res: express.Response): boolean => {
+    const expected = (process.env.MCP_AUTH_TOKEN || '').trim();
+    if (!expected) {
+      if (process.env.NODE_ENV !== 'production' && isDirectLoopback(req)) {
+        return true;
+      }
+      res.status(503).json({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'MCP endpoint requires MCP_AUTH_TOKEN to be configured on the server.',
+        },
+        id: null,
+      });
+      return false;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      res.status(401).json({
+        jsonrpc: '2.0',
+        error: { code: -32001, message: 'Missing Bearer token.' },
+        id: null,
+      });
+      return false;
+    }
+
+    const provided = match[1].trim();
+    const ok = crypto.timingSafeEqual(sha256Digest(provided), sha256Digest(expected));
+    if (!ok) {
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      res.status(401).json({
+        jsonrpc: '2.0',
+        error: { code: -32001, message: 'Invalid Bearer token.' },
+        id: null,
+      });
+      return false;
+    }
+    return true;
+  };
+
+  app.post('/mcp', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!verifyMcpAuth(req, res)) return;
+
+    let mcpServer: McpServer | null = null;
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+
+    res.on('close', () => {
+      void transport.close().catch(() => {});
+      void mcpServer?.close().catch(() => {});
+    });
+
+    try {
+      const createVideenMcpServer = await loadCreateVideenMcpServer();
+      mcpServer = createVideenMcpServer();
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (err) {
+      console.error('MCP request error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: 'Internal MCP server error.' },
+          id: null,
+        });
+      }
+    }
+  });
+
+  app.get('/mcp', (_req, res) => {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: 'Method not allowed. Use POST /mcp.' },
+      id: null,
+    });
+  });
+
+  app.delete('/mcp', (_req, res) => {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: 'Method not allowed. Stateless MCP sessions do not support DELETE.' },
+      id: null,
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {

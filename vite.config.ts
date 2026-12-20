@@ -108,6 +108,7 @@ export default defineConfig(() => {
       },
     ],
     build: {
+      chunkSizeWarningLimit: 600,
       rolldownOptions: {
         output: {
           codeSplitting: {
@@ -121,6 +122,16 @@ export default defineConfig(() => {
                 name: 'vendor-icons',
                 test: /node_modules[\\/]lucide-react[\\/]/,
                 priority: 15,
+              },
+              {
+                name: 'vendor-mediabunny',
+                test: /node_modules[\\/]mediabunny[\\/]/,
+                priority: 14,
+              },
+              {
+                name: 'vendor-cactus',
+                test: /node_modules[\\/]cactus-needle[\\/]/,
+                priority: 13,
               },
             ],
           },

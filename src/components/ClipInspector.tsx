@@ -487,6 +487,43 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
                     </select>
                   </div>
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="card-font-select" className="block text-[11px] text-zinc-500 mb-1">Font</label>
+                    <select
+                      id="card-font-select"
+                      name="card-font-select"
+                      value={track.card?.font || '"IBM Plex Sans", system-ui, sans-serif'}
+                      onChange={(e) =>
+                        patchTrack((t) => {
+                          if (t.card) t.card.font = e.target.value;
+                        })
+                      }
+                      className="w-full h-8 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                    >
+                      <option value='"IBM Plex Sans", system-ui, sans-serif'>IBM Plex Sans</option>
+                      <option value='Georgia, "Times New Roman", serif'>Georgia Serif</option>
+                      <option value='"IBM Plex Mono", ui-monospace, monospace'>IBM Plex Mono</option>
+                      <option value='"DM Sans", sans-serif'>DM Sans</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="card-text-color" className="block text-[11px] text-zinc-500 mb-1">Text Color</label>
+                    <input
+                      id="card-text-color"
+                      name="card-text-color"
+                      type="color"
+                      value={track.card?.textColor || '#FFFFFF'}
+                      onFocus={saveUndoCheckpoint}
+                      onChange={(e) =>
+                        patchTrack((t) => {
+                          if (t.card) t.card.textColor = e.target.value;
+                        }, false)
+                      }
+                      className="w-full h-8 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-0.5 cursor-pointer"
+                    />
+                  </div>
+                </div>
                 {track.card?.layout === 'visual' && (
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                     Title text is hidden in Visual Only mode — ideal for pure animated FX or overlays.
