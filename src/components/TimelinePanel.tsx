@@ -382,7 +382,7 @@ export const TimelinePanel: React.FC = () => {
     : null;
 
   return (
-    <div className="flex flex-col gap-2 pb-2 min-h-full">
+    <div className="flex flex-col gap-2 pb-2 h-full min-h-0">
       <input
         ref={fileInputRef}
         type="file"
@@ -395,6 +395,7 @@ export const TimelinePanel: React.FC = () => {
         }}
       />
 
+      <div className="flex-1 min-h-0 overflow-y-auto studio-scroll flex flex-col gap-2">
       {/* Contextual Transition Seam Strip */}
       {transTrack && !inspectorOpen && (
         <div className="flex flex-col gap-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-900/95 text-white px-2.5 py-2 shadow-md">
@@ -526,7 +527,7 @@ export const TimelinePanel: React.FC = () => {
       {selectedTrack && !inspectorOpen && (
         <div className="flex flex-col gap-1.5">
           <div
-            className="rounded-xl bg-amber-400 text-zinc-950 px-1.5 py-1 flex items-center gap-1 overflow-x-auto no-scrollbar shadow-sm"
+            className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-1.5 py-1 flex items-center gap-1 overflow-x-auto no-scrollbar"
             role="toolbar"
             aria-label="Selected clip actions"
           >
@@ -535,7 +536,7 @@ export const TimelinePanel: React.FC = () => {
               onClick={() => openClipInspector(selectedTrack.id, 'basics')}
               data-help-title="Edit Clip Details"
               data-help-desc="Opens color filters, brightness, speed, framing, motion, and visual effects for this clip."
-              className="h-8 px-2.5 rounded-lg bg-zinc-950 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Sliders className="w-3.5 h-3.5" />
               <span>Edit</span>
@@ -555,11 +556,11 @@ export const TimelinePanel: React.FC = () => {
                 })
               }
               className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
-                isClipPinned(selectedTrack.id) ? 'bg-blue-600 text-white' : 'hover:bg-zinc-950/10'
+                isClipPinned(selectedTrack.id) ? 'bg-blue-600 text-white' : 'hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70'
               }`}
             >
               <AtSign className="w-3.5 h-3.5" />
-              <span className="text-[9px]">{isClipPinned(selectedTrack.id) ? 'Pinned' : 'Pin for AI'}</span>
+              <span className="hidden sm:inline text-[10px]">{isClipPinned(selectedTrack.id) ? 'Pinned' : 'Pin for AI'}</span>
             </button>
 
             <button
@@ -569,30 +570,30 @@ export const TimelinePanel: React.FC = () => {
                 setPasteText('');
               }}
               className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0 ${
-                pasteTargetId === selectedTrack.id ? 'bg-zinc-950 text-white' : 'hover:bg-zinc-950/10'
+                pasteTargetId === selectedTrack.id ? 'bg-zinc-950 text-white' : 'hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70'
               }`}
             >
               <ClipboardPaste className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Paste</span>
+              <span className="hidden sm:inline text-[10px]">Paste</span>
             </button>
 
             <button
               type="button"
               onClick={splitSelectedClip}
-              className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <Scissors className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Split</span>
+              <span className="hidden sm:inline text-[10px]">Split</span>
             </button>
 
             {selectedTrack.type === 'video' && (
               <button
                 type="button"
                 onClick={() => openClipInspector(selectedTrack.id, 'audio')}
-                className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+                className="h-8 px-2 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
               >
                 <Volume2 className="w-3.5 h-3.5" />
-                <span className="text-[9px]">Audio</span>
+                <span className="hidden sm:inline text-[10px]">Audio</span>
               </button>
             )}
 
@@ -600,45 +601,45 @@ export const TimelinePanel: React.FC = () => {
               type="button"
               disabled={selectedIndex <= 0}
               onClick={() => moveTrack(selectedIndex, -1)}
-              className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 disabled:opacity-35 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70 disabled:opacity-35 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Earlier</span>
+              <span className="hidden sm:inline text-[10px]">Earlier</span>
             </button>
 
             <button
               type="button"
               disabled={selectedIndex >= project.tracks.length - 1}
               onClick={() => moveTrack(selectedIndex, 1)}
-              className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 disabled:opacity-35 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70 disabled:opacity-35 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <ArrowRight className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Later</span>
+              <span className="hidden sm:inline text-[10px]">Later</span>
             </button>
 
             <button
               type="button"
               onClick={() => duplicateTrack(selectedTrack.id)}
-              className="h-8 px-2 rounded-lg hover:bg-zinc-950/10 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800/70 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <Copy className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Duplicate</span>
+              <span className="hidden sm:inline text-[10px]">Duplicate</span>
             </button>
 
             <button
               type="button"
               onClick={() => deleteTrack(selectedTrack.id)}
-              className="h-8 px-2 rounded-lg hover:bg-red-600/15 text-red-900 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2 rounded-lg hover:bg-red-500/15 text-red-600 dark:text-red-400 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-none gap-0.5 whitespace-nowrap shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span className="text-[9px]">Delete</span>
+              <span className="hidden sm:inline text-[10px]">Delete</span>
             </button>
 
             <button
               type="button"
               onClick={() => setSelectedTrackId(null)}
               aria-label="Deselect clip"
-              className="ml-auto w-7 h-7 rounded-lg hover:bg-zinc-950/15 flex items-center justify-center shrink-0"
+              className="ml-auto w-7 h-7 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-800 flex items-center justify-center shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -674,14 +675,16 @@ export const TimelinePanel: React.FC = () => {
         <div className="rounded-xl bg-zinc-100/75 dark:bg-zinc-900/55 overflow-hidden">
           <div className="flex">
             {/* Left Lane Icon Controls */}
-            <div className="w-10 shrink-0 bg-zinc-200/50 dark:bg-zinc-950/60 flex flex-col select-none">
+            <div className="w-11 shrink-0 bg-zinc-200/50 dark:bg-zinc-950/60 flex flex-col select-none">
               <div className="h-5" />
               <button
                 type="button"
                 onClick={() => openEditorPanel('audio')}
                 title="Music & Voiceover"
                 aria-label="Add music or voiceover"
-                className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                className={`w-11 h-11 items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors ${
+                  !project.audio.voice && !project.audio.bgm ? 'hidden sm:flex' : 'flex'
+                }`}
               >
                 <Music className="w-4 h-4" />
               </button>
@@ -690,7 +693,9 @@ export const TimelinePanel: React.FC = () => {
                 onClick={() => openEditorPanel('text')}
                 title="Subtitles & Text"
                 aria-label="Add subtitle"
-                className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                className={`w-11 h-11 items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors ${
+                  project.captions.items.length === 0 ? 'hidden sm:flex' : 'flex'
+                }`}
               >
                 <Type className="w-4 h-4" />
               </button>
@@ -699,7 +704,9 @@ export const TimelinePanel: React.FC = () => {
                 onClick={() => openEditorPanel('overlay')}
                 title="Stickers & Overlays"
                 aria-label="Add sticker or overlay"
-                className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                className={`w-11 h-11 items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors ${
+                  project.overlays.length === 0 ? 'hidden sm:flex' : 'flex'
+                }`}
               >
                 <Layers className="w-4 h-4" />
               </button>
@@ -755,7 +762,7 @@ export const TimelinePanel: React.FC = () => {
                         left: `${mk.pct}%`,
                         transform:
                           idx === 0
-                            ? 'translateX(4px)'
+                            ? 'translateX(0)'
                             : idx === rulerMarks.length - 1
                             ? 'translateX(calc(-100% - 4px))'
                             : 'translateX(-50%)',
@@ -768,12 +775,16 @@ export const TimelinePanel: React.FC = () => {
                 </div>
 
                 {/* A1 Music / Voiceover Lane (Positioned clips with trim/fade readout) */}
-                <div className="relative h-8 py-0.5 px-1">
+                <div
+                  className={`relative h-8 py-0.5 px-1 ${
+                    !project.audio.voice && !project.audio.bgm ? 'hidden sm:block' : ''
+                  }`}
+                >
                   {!project.audio.voice && !project.audio.bgm ? (
                     <button
                       type="button"
                       onClick={() => openEditorPanel('audio')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 text-[11px] text-zinc-500 dark:text-zinc-400 hover:border-blue-500/60 hover:text-zinc-900 dark:hover:text-zinc-100 px-2.5 text-left transition-colors"
                     >
                       Tap to add music or voiceover
                     </button>
@@ -828,12 +839,16 @@ export const TimelinePanel: React.FC = () => {
                 </div>
 
                 {/* T1 Subtitle Lane (Tap to add subtitle) */}
-                <div className="relative h-8 py-0.5 px-1">
+                <div
+                  className={`relative h-8 py-0.5 px-1 ${
+                    project.captions.items.length === 0 ? 'hidden sm:block' : ''
+                  }`}
+                >
                   {project.captions.items.length === 0 ? (
                     <button
                       type="button"
                       onClick={() => openEditorPanel('text')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 text-[11px] text-zinc-500 dark:text-zinc-400 hover:border-blue-500/60 hover:text-zinc-900 dark:hover:text-zinc-100 px-2.5 text-left transition-colors"
                     >
                       Tap to add subtitle
                     </button>
@@ -864,12 +879,16 @@ export const TimelinePanel: React.FC = () => {
                 </div>
 
                 {/* O1 Sticker / Overlay Lane (Always visible like reference: Tap to add sticker / Overlay) */}
-                <div className="relative h-8 py-0.5 px-1 flex items-center gap-1">
+                <div
+                  className={`relative h-8 py-0.5 px-1 items-center gap-1 ${
+                    project.overlays.length === 0 ? 'hidden sm:flex' : 'flex'
+                  }`}
+                >
                   {project.overlays.length === 0 ? (
                     <button
                       type="button"
                       onClick={() => openEditorPanel('overlay')}
-                      className="w-full h-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/55 text-[11px] text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-200 px-2.5 text-left"
+                      className="w-full h-full rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 text-[11px] text-zinc-500 dark:text-zinc-400 hover:border-blue-500/60 hover:text-zinc-900 dark:hover:text-zinc-100 px-2.5 text-left transition-colors"
                     >
                       Tap to add sticker / Overlay
                     </button>
@@ -1221,6 +1240,8 @@ export const TimelinePanel: React.FC = () => {
         </div>
       )}
 
+      </div>
+
       {/* Compact Quick AI Prompt Row + Skills Shortcut + View Mode Toggle */}
       <form onSubmit={runQuickAi} className="flex items-center gap-1.5 mt-auto">
         <div className="flex-1 min-w-0 flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 focus-within:ring-1 focus-within:ring-blue-500">
@@ -1270,7 +1291,10 @@ export const TimelinePanel: React.FC = () => {
             </span>
           ) : project.tracks.length > 0 ? (
             <span>
-              Layout check. Text fits at: <strong className="font-medium text-zinc-700 dark:text-zinc-300">{layoutReport.cleanSpots.join(', ')}</strong>
+              Titles clear at:{' '}
+              <strong className="font-medium text-zinc-700 dark:text-zinc-300">
+                {layoutReport.cleanSpots.join(', ')}
+              </strong>
             </span>
           ) : (
             <span>Tap + on track or use tools below</span>

@@ -163,7 +163,7 @@ export const AiStudioPanel: React.FC = () => {
 
   useEffect(() => {
     const el = feedRef.current;
-    if (!el || aiSubTab !== 'chat') return;
+    if (!el || aiSubTab !== 'chat' || chatLog.length === 0) return;
     el.scrollTop = el.scrollHeight;
   }, [chatLog.length, aiBusy, chatFullScreen, aiSubTab]);
 
@@ -315,7 +315,7 @@ export const AiStudioPanel: React.FC = () => {
             }`}
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span>Skills.md</span>
+            <span className="truncate">Skills.md</span>
             <span className="text-[10px] font-mono-tabular text-zinc-500 dark:text-zinc-400">({enabledSkillCount})</span>
           </button>
 
@@ -365,7 +365,7 @@ export const AiStudioPanel: React.FC = () => {
             className="min-h-[32px] px-2 sm:px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">New Chat</span>
+            <span className="sr-only">New Chat</span>
           </button>
           <button
             type="button"
@@ -384,12 +384,12 @@ export const AiStudioPanel: React.FC = () => {
             {chatFullScreen ? (
               <>
                 <X className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Exit Full Screen</span>
+                <span className="sr-only">Exit Full Screen</span>
               </>
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Full Screen</span>
+                <span className="sr-only">Full Screen</span>
               </>
             )}
           </button>
@@ -1130,39 +1130,6 @@ export const AiStudioPanel: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* Auto-Scan Context & Active Provider Summary Line */}
-          {(project.tracks.length > 0 || byok.provider === 'openai') && (
-            <div className="pt-2 pb-1 hidden sm:flex items-center justify-between gap-4 overflow-x-auto no-scrollbar text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0 max-w-2xl w-full mx-auto">
-              {project.tracks.length > 0 ? (
-                <span className="whitespace-nowrap">
-                  Text fits at{' '}
-                  <strong className="font-medium text-zinc-700 dark:text-zinc-300">
-                    {layoutReport.cleanSpots.join(', ')}
-                  </strong>
-                  {layoutReport.whiteSpaceZones.length > 0 && (
-                    <>
-                      {' — '}open space{' '}
-                      <strong className="font-medium text-zinc-700 dark:text-zinc-300">
-                        {layoutReport.whiteSpaceZones.slice(0, 2).join(', ')}
-                      </strong>
-                    </>
-                  )}
-                </span>
-              ) : (
-                <span />
-              )}
-              {byok.provider === 'openai' && (
-                <button
-                  type="button"
-                  onClick={() => setAiSubTab('provider')}
-                  className="text-[11px] font-mono-tabular text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {byok.model || 'Custom Provider'}
-                </button>
-              )}
-            </div>
-          )}
-
           {chatThreads.length > 0 && (
             <div
               className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 shrink-0 max-w-2xl w-full mx-auto"
@@ -1205,21 +1172,21 @@ export const AiStudioPanel: React.FC = () => {
           <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto studio-scroll py-3 px-0.5">
             <div className="max-w-2xl mx-auto w-full space-y-4 min-h-full flex flex-col">
             {chatLog.length === 0 ? (
-              <div className="flex-1 flex flex-col justify-center mx-auto w-full max-w-md px-1 py-6">
+              <div className="my-auto mx-auto w-full max-w-md px-1 py-3">
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                   Ask anything, draft slides, or edit your video
                 </h3>
                 <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-400">
-                  Questions get fast direct answers without touching your timeline. Ask for an edit or carousel when you want Videen to build it.
+                  Answers leave your timeline alone. Ask for an edit when you want Videen to build it.
                 </p>
 
-                <div className="mt-5 divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+                <div className="mt-4 divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
                   {STARTER_PROMPTS.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => sendAiPrompt(prompt)}
-                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left text-[13px] text-zinc-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group cursor-pointer"
+                      className="w-full py-2 flex items-center justify-between gap-3 text-left text-[13px] text-zinc-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group cursor-pointer"
                     >
                       <span>{prompt}</span>
                       <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-500 shrink-0 transition-colors" />
@@ -1838,7 +1805,7 @@ export const AiStudioPanel: React.FC = () => {
                         ? 'Describe the video edit…'
                         : composerMode === 'audio'
                           ? 'Describe the audio change…'
-                          : 'Ask a question, draft slides, or request an edit…'
+                          : 'Ask, draft slides, or edit…'
                 }
                 className="flex-1 min-h-[36px] max-h-28 py-1.5 bg-transparent text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               />

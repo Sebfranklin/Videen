@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Film,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -9,11 +10,9 @@ import {
   MoveVertical,
   Pause,
   Play,
-  Redo2,
   Repeat,
   Shield,
   SlidersHorizontal,
-  Undo2,
   X,
 } from 'lucide-react';
 import { AspectRatio } from '../types/studio';
@@ -34,12 +33,16 @@ interface PreviewStageProps {
   layoutMode?: StageLayoutMode;
   customViewportDvh?: number | null;
   onResetCustomHeight?: () => void;
+  compact?: boolean;
+  onToggleCompact?: () => void;
 }
 
 export const PreviewStage: React.FC<PreviewStageProps> = ({
   layoutMode = 'split',
   customViewportDvh = null,
   onResetCustomHeight,
+  compact,
+  onToggleCompact,
 }) => {
   const {
     project,
@@ -51,12 +54,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     focusMode,
     showSafeZone,
     dragYMode,
-    undoCount,
-    redoCount,
     canvasRef,
     updateProject,
-    undo,
-    redo,
     seek,
     togglePlay,
     setLoop,
@@ -127,7 +126,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const stageSectionClass = focusMode
     ? 'fixed inset-0 z-[55]'
     : stackedFullWidth
-    ? 'w-full min-h-0'
+    ? 'w-full h-full min-h-0 overflow-hidden'
     : 'h-full min-h-0';
 
   const hasCustomHeight = stackedFullWidth && customViewportDvh != null;
@@ -138,9 +137,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     : hasCustomHeight
     ? 'w-full min-h-[108px] p-0.5'
     : stackedFullWidth
-    ? compactStage
-      ? 'w-full h-[18dvh] min-h-[118px] max-h-[155px] p-0.5'
-      : 'w-full h-[38dvh] min-h-[168px] max-h-[62dvh] p-0.5'
+    ? 'w-full flex-1 min-h-[120px] p-0.5'
     : 'flex-1 min-h-0 p-2 md:p-4';
 
   return (
@@ -217,6 +214,16 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           className="rounded bg-black ring-1 ring-white/10 shadow-lg cursor-pointer touch-none block focus-visible:ring-2 focus-visible:ring-blue-500"
         />
 
+        {spans.length === 0 && !focusMode && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 px-6 text-center">
+            <Film className="w-5 h-5 text-zinc-600" aria-hidden="true" />
+            <p className="text-[13px] font-semibold text-zinc-300">Your canvas is empty</p>
+            <p className="text-[11px] leading-snug text-zinc-500">
+              Add clips from the Add tool, or pick a template.
+            </p>
+          </div>
+        )}
+
         {!focusMode && (
           <button
             type="button"
@@ -276,25 +283,21 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             <button
               type="button"
               onClick={() => {
-                if (hasCustomHeight && onResetCustomHeight) {
-                  onResetCustomHeight();
-                  setCompactStage(true);
-                } else {
-                  setCompactStage((c) => !c);
-                }
+                if (onToggleCompact) onToggleCompact();
+                else setCompactStage((c) => !c);
               }}
-              aria-pressed={compactStage}
-              title={compactStage ? 'Expand preview' : 'More bottom space'}
-              aria-label={compactStage ? 'Make preview bigger' : 'More bottom editing space'}
-              data-help-title={compactStage ? 'Expand Video Screen' : 'More Bottom Space'}
+              aria-pressed={compact ?? compactStage}
+              title={(compact ?? compactStage) ? 'Expand preview' : 'More bottom space'}
+              aria-label={(compact ?? compactStage) ? 'Make preview bigger' : 'More bottom editing space'}
+              data-help-title={(compact ?? compactStage) ? 'Expand Video Screen' : 'More Bottom Space'}
               data-help-desc="Shrinks the video preview slightly so you get much more room for editing below."
               className={`relative w-6 h-6 rounded-md flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-2 ${
-                compactStage
+                (compact ?? compactStage)
                   ? 'bg-blue-600/20 text-blue-400'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
               }`}
             >
-              {compactStage ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+              {(compact ?? compactStage) ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
             </button>
           )}
         </div>
@@ -356,31 +359,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             <SlidersHorizontal className="w-3.5 h-3.5" />
           </button>
 
-          <button
-            type="button"
-            disabled={!undoCount}
-            onClick={undo}
-            title="Undo"
-            aria-label="Undo last edit"
-            data-help-title="Undo Last Change"
-            data-help-desc="Reverses your most recent edit right from the timeline."
-            className="relative w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/80 text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-400 disabled:border-zinc-800 disabled:bg-zinc-900/70 flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-1.5"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            disabled={!redoCount}
-            onClick={redo}
-            title="Redo"
-            aria-label="Redo last edit"
-            data-help-title="Redo Change"
-            data-help-desc="Brings back an edit you just undid."
-            className="relative w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/80 text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-400 disabled:border-zinc-800 disabled:bg-zinc-900/70 flex items-center justify-center transition-colors shrink-0 after:absolute after:-inset-1.5"
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
         </div>
       </div>
 

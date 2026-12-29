@@ -1158,10 +1158,6 @@ export async function drawSceneFrame(
   ctx.fillStyle = project.meta.bg || '#07090F';
   ctx.fillRect(0, 0, w, h);
   if (!spans.length) {
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `600 ${Math.round((22 * Math.min(w, h)) / 720)}px "DM Sans", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText('Add photos, video, or load a starter template', w / 2, h / 2);
     drawOverlays(ctx, project, w, h, Math.max(0, t), pausedPreview);
     drawCaptions(ctx, project, w, h, Math.max(0, t), pausedPreview);
     return { curIndex: -1 };

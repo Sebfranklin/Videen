@@ -10,6 +10,7 @@ import {
   Moon,
   MoreHorizontal,
   Redo2,
+  ScanLine,
   Smartphone,
   Sun,
   Undo2,
@@ -48,6 +49,7 @@ export const TopBar: React.FC = () => {
     toggleTheme,
     setActiveModal,
     notify,
+    scanAllMedia,
   } = useStudio();
 
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -105,7 +107,7 @@ export const TopBar: React.FC = () => {
             aria-label="Rename project"
             data-help-title="Project Name"
             data-help-desc="Tap here anytime to rename your video project."
-            className="min-h-[36px] inline-flex items-center text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-500 truncate max-w-[74px] sm:max-w-[180px] px-1 transition-colors"
+            className="min-h-[36px] inline-flex items-center text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-500 truncate max-w-[120px] sm:max-w-[180px] px-1 transition-colors"
           >
             {project.meta.title || 'Untitled'}
           </button>
@@ -244,6 +246,18 @@ export const TopBar: React.FC = () => {
               >
                 <Activity className="w-3.5 h-3.5 text-zinc-400" />
                 <span>Check Project</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void scanAllMedia(false);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80"
+              >
+                <ScanLine className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Rescan media</span>
               </button>
 
               <button

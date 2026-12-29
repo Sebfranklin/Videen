@@ -548,13 +548,14 @@ export const CaptionsAudioPanel: React.FC<CaptionsAudioPanelProps> = ({ initialS
             onClick={handleDownloadWhistle}
             data-help-title="Download Whistle Model"
             data-help-desc="Download the 16.9 MB on-device speech model once, at your pace. Transcription then works offline."
-            className="min-h-[34px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 text-xs font-semibold text-zinc-800 dark:text-zinc-100 whitespace-nowrap shrink-0"
+            title="One-time 16.9 MB download. After that, captions work offline."
+            className="min-h-[34px] px-2.5 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 disabled:opacity-50 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
           >
             {whistleBusy || whistleState.status === 'downloading'
               ? `Downloading… ${whistleState.progress}%`
               : whistleState.status === 'cached'
-                ? 'Whistle Cached ✓'
-                : 'Download Whistle (16.9 MB)'}
+                ? 'Speech model ready ✓'
+                : 'Speech model (16.9 MB)'}
           </button>
           {whistleState.status === 'cached' && (
             <button

@@ -414,32 +414,32 @@ export const ProjectsHub: React.FC = () => {
           )}
 
           {/* Direct First-View Quick Create Strip (Add stuff right from initial view) */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => openPicker('new')}
-              className="col-span-2 min-h-[56px] px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white flex flex-col items-start justify-center gap-1 transition-colors"
+              className="col-span-2 sm:col-span-1 min-h-[48px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white inline-flex items-center justify-center sm:justify-start gap-2 text-sm font-semibold transition-colors"
             >
               <Plus className="w-4 h-4" />
-              <span className="text-xs font-semibold leading-tight">New Project</span>
+              <span>New Project</span>
             </button>
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[56px] px-3 py-2.5 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] text-zinc-900 dark:text-zinc-100 flex flex-col items-start justify-center gap-1 transition-colors"
+              className="min-h-[48px] px-3 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] text-zinc-900 dark:text-zinc-100 inline-flex items-center justify-center gap-2 text-xs font-semibold transition-colors"
             >
               <Upload className="w-4 h-4 text-blue-500" />
-              <span className="text-xs font-semibold leading-tight">Upload Files</span>
+              <span>Upload</span>
             </button>
 
             <button
               type="button"
               onClick={() => createBlankProjectAndEdit()}
-              className="min-h-[56px] px-3 py-2.5 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] text-zinc-900 dark:text-zinc-100 flex flex-col items-start justify-center gap-1 transition-colors"
+              className="min-h-[48px] px-3 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] text-zinc-900 dark:text-zinc-100 inline-flex items-center justify-center gap-2 text-xs font-semibold transition-colors"
             >
               <FilePlus className="w-4 h-4 text-zinc-600 dark:text-zinc-400" />
-              <span className="text-xs font-semibold leading-tight">Blank Canvas</span>
+              <span>Blank</span>
             </button>
           </div>
 
@@ -455,7 +455,7 @@ export const ProjectsHub: React.FC = () => {
                   key={t.id}
                   type="button"
                   onClick={() => createFromTemplate(t.id)}
-                  className="text-left p-3 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] transition-colors"
+                  className="h-full flex flex-col text-left p-3 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-[0.99] transition-colors"
                 >
                   {(() => {
                     const preview = getTemplatePreview(t);
@@ -502,10 +502,14 @@ export const ProjectsHub: React.FC = () => {
                       </div>
                     );
                   })()}
-                  <div className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">{t.category}</div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    <span>{t.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-tabular">{getTemplatePreview(t).duration.toFixed(1)}s</span>
+                  </div>
                   <div className="mt-0.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-tight">{t.name}</div>
-                  <div className="mt-1 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">{t.blurb}</div>
-                  <div className="mt-2 text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                  <div className="mt-1 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400 line-clamp-2">{t.blurb}</div>
+                  <div className="mt-auto pt-2 text-[11px] font-medium text-blue-600 dark:text-blue-400">
                     Use template
                   </div>
                 </button>
@@ -685,7 +689,7 @@ export const ProjectsHub: React.FC = () => {
         onClick={() => openPicker('new')}
         aria-label="Create new project"
         title="New Project — Select & Add Media"
-        className="fixed bottom-5 right-5 z-30 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 active:scale-95 text-white shadow-lg flex items-center justify-center transition-colors"
+        className="sm:hidden fixed bottom-5 right-5 z-30 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 active:scale-95 text-white shadow-lg flex items-center justify-center transition-colors"
       >
         <Plus className="w-6 h-6 stroke-[2.5]" />
       </button>

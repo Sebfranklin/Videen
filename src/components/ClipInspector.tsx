@@ -273,7 +273,7 @@ export const ClipInspector: React.FC<ClipInspectorProps> = ({ inline = false }) 
       </div>
 
       {/* Focused Tab Body */}
-      <div className="flex-1 overflow-y-auto studio-scroll p-3.5 space-y-3.5">
+      <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3.5 pb-6 space-y-3.5">
         {effectiveTab === 'basics' && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
