@@ -7,3 +7,8 @@ coverage/
 .env*
 !.env.example
 .wrangler/
+
+# quick-motion test scratch: the harness is 50 MB of embedded images and its
+# stills are 37 MB of generated frames. Rebuilt locally, never shipped.
+qm-harness.html
+public/qm-shots/
