@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 .wrangler/
+
+# quick-motion test stills: 37 MB of generated frames, rebuilt by qm-harness.html
+public/qm-shots/
+qm-harness.html
